@@ -1,0 +1,4585 @@
+import React, { useEffect, useState, useRef } from "react";
+
+const STR = {
+  ar: {
+    title: "ArcadiaPoints — الإصدار 1.2",
+    loginTitle: "تسجيل الدخول",
+    signupTitle: "إنشاء حساب جديد",
+    create: "تسجيل الدخول",
+    signup: "إنشاء حساب",
+    placeholder: "أدخل اسم المستخدم أو البريد الإلكتروني",
+    pwd: "كلمة المرور",
+    confirmPwd: "تأكيد كلمة المرور",
+    email: "البريد الإلكتروني",
+    dashboard: "الرئيسية",
+    tasks: "المهام",
+    store: "المتجر",
+    groups: "المجموعات",
+    profile: "الملف الشخصي",
+    settings: "الإعدادات",
+    logout: "تسجيل خروج",
+    addTask: "أضف مهمة",
+    taskName: "اسم المهمة",
+    taskPoints: "النقاط (حد 15)",
+    taskPublic: "عام؟",
+    copy: "نسخ",
+    copyOK: "تم النسخ",
+    notSigned: "غير مسجل"
+  },
+  en: {
+    title: "ArcadiaPoints — Version 1.2",
+    loginTitle: "Login",
+    signupTitle: "Create New Account",
+    create: "Login",
+    signup: "Sign Up",
+    placeholder: "Enter username or email",
+    pwd: "Password",
+    confirmPwd: "Confirm Password",
+    email: "Email",
+    dashboard: "Dashboard",
+    tasks: "Tasks",
+    store: "Store",
+    groups: "Groups",
+    profile: "Profile",
+    settings: "Settings",
+    logout: "Logout",
+    addTask: "Add Task",
+    taskName: "Task name",
+    taskPoints: "Points (max 15)",
+    taskPublic: "Public?",
+    copy: "Copy",
+    copyOK: "Copied",
+    notSigned: "Not signed"
+  }
+};
+
+const STORAGE = "arcadia_points_v1_2";
+
+// إزالة البيانات القديمة وحفظ الإصدار الجديد
+localStorage.removeItem("arcadia_points_beta_1_2");
+
+function readDB() {
+  try {
+    const data = localStorage.getItem(STORAGE);
+    if (!data) {
+      // إنشاء بيانات أولية جديدة
+      return initializeDatabase();
+    }
+    return JSON.parse(data);
+  } catch {
+    return initializeDatabase();
+  }
+}
+
+function initializeDatabase() {
+  return {
+    users: {},
+    groups: [],
+    notifications: [],
+    schoolSchedule: {
+      days: ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس'],
+      periods: 6,
+      classes: []
+    },
+    achievements: [
+      {
+        id: 'beginner',
+        name: 'المبتدئ',
+        description: 'أكمل أول 5 مهام',
+        icon: '🏅',
+        points: 10
+      },
+      {
+        id: 'star',
+        name: 'النجم الصاعد',
+        description: 'احصل على 100 نقطة',
+        icon: '⭐',
+        points: 25
+      },
+      {
+        id: 'organizer',
+        name: 'المنظم',
+        description: 'حافظ على ستريك لمدة 7 أيام',
+        icon: '🗓️',
+        points: 30
+      },
+      {
+        id: 'hard_worker',
+        name: 'المجتهد',
+        description: 'أكمل 20 مهمة',
+        icon: '💪',
+        points: 40
+      },
+      {
+        id: 'excellent',
+        name: 'الممتاز',
+        description: 'حافظ على تصنيف مجتهد لمدة شهر',
+        icon: '👑',
+        points: 50
+      }
+    ],
+    messages: [],
+    streaks: {},
+    appSettings: {
+      version: '1.2',
+      maintenance: false,
+      announcements: [
+        '🎉 مرحباً بكم في ArcadiaPoints الإصدار 1.2',
+        '🚀 ميزات جديدة: نظام المجموعات، الستريك، التصنيف الذكي',
+        '🎨 واجهة مستخدم محسنة مع أنيميشنات جديدة',
+        '🔗 نظام ربط متطور بين الطلاب وأولياء الأمور',
+        '📱 تسجيل دخول باستخدام Google متاح الآن'
+      ]
+    },
+    // البيانات الجديدة
+    friendships: {}, // { userId: { friends: [], sentRequests: [], receivedRequests: [] } }
+    friendPoints: 500, // نقاط الصديق الافتراضية
+    chatSystem: {
+      emojis: [],
+      voiceMessages: [],
+      slots: 5
+    },
+    aiSystem: {
+      imageScanner: [],
+      exercises: []
+    },
+    badges: [],
+    developers: [],
+    userWishes: [],
+    developerCodes: {
+      basic: '7878',
+      full: '9999'
+    }
+  };
+}
+
+function writeDB(db) {
+  localStorage.setItem(STORAGE, JSON.stringify(db));
+}
+
+function genStudentCode() {
+  return Math.floor(1000 + Math.random() * 9000).toString();
+}
+
+function genParentCode() {
+  return "P-" + Math.random().toString(36).slice(2, 5).toUpperCase();
+}
+
+// ============================================
+// المكونات المساعدة
+// ============================================
+
+function TaskManager({ userKey, db, addTask, completeTask, showToast, setDb }) {
+  const [name, setName] = useState("");
+  const [points, setPoints] = useState(5);
+  const [isPublic, setIsPublic] = useState(true);
+  const [activeFilter, setActiveFilter] = useState('all');
+  const [editingTask, setEditingTask] = useState(null);
+  const [editName, setEditName] = useState("");
+  const [editPoints, setEditPoints] = useState(5);
+
+  // حساب الحد الأقصى للنقاط بناءً على الستريك
+  const user = db.users[userKey];
+  const userStreak = user?.streak || 0;
+  
+  const getMaxPoints = () => {
+    if (userStreak >= 30) return 30;
+    if (userStreak >= 20) return 25;
+    if (userStreak >= 15) return 20;
+    if (userStreak >= 10) return 18;
+    if (userStreak >= 5) return 15;
+    return 15;
+  };
+
+  const maxPoints = getMaxPoints();
+
+  const tasks = user?.tasks || [];
+  
+  const filteredTasks = tasks.filter(task => {
+    if (activeFilter === 'completed') return task.completed;
+    if (activeFilter === 'pending') return !task.completed;
+    return true;
+  });
+
+  const handleAddTask = () => {
+    if (!name.trim()) {
+      showToast("الرجاء إدخال اسم المهمة");
+      return;
+    }
+    if (points < 1 || points > maxPoints) {
+      showToast(`النقاط يجب أن تكون بين 1 و ${maxPoints}`);
+      return;
+    }
+    addTask(name.trim(), parseInt(points), isPublic);
+    setName("");
+    setPoints(5);
+  };
+
+  const handleEditTask = (task) => {
+    setEditingTask(task);
+    setEditName(task.name);
+    setEditPoints(task.points);
+  };
+
+  const handleSaveEdit = () => {
+    if (!editName.trim()) {
+      showToast("الرجاء إدخال اسم المهمة");
+      return;
+    }
+    if (editPoints < 1 || editPoints > maxPoints) {
+      showToast(`النقاط يجب أن تكون بين 1 و ${maxPoints}`);
+      return;
+    }
+
+    const updatedDb = { ...db };
+    const taskIndex = updatedDb.users[userKey].tasks.findIndex(t => t.id === editingTask.id);
+    if (taskIndex !== -1) {
+      updatedDb.users[userKey].tasks[taskIndex] = {
+        ...updatedDb.users[userKey].tasks[taskIndex],
+        name: editName.trim(),
+        points: parseInt(editPoints)
+      };
+      setDb(updatedDb);
+      writeDB(updatedDb);
+      showToast("تم تعديل المهمة بنجاح");
+      setEditingTask(null);
+    }
+  };
+
+  const handleDeleteTask = (taskId) => {
+    if (!confirm("هل أنت متأكد من حذف هذه المهمة؟")) return;
+    
+    const updatedDb = { ...db };
+    updatedDb.users[userKey].tasks = updatedDb.users[userKey].tasks.filter(t => t.id !== taskId);
+    setDb(updatedDb);
+    writeDB(updatedDb);
+    showToast("تم حذف المهمة");
+  };
+
+  return (
+    <div className="card">
+      <h2>📝 إدارة المهام</h2>
+      
+      <div className="panel" style={{background: 'linear-gradient(135deg, rgba(59, 130, 246, 0.1), rgba(139, 92, 246, 0.1))'}}>
+        <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '15px'}}>
+          <h4 style={{margin: '0'}}>الحدود الحالية</h4>
+          <div style={{
+            padding: '8px 16px',
+            background: 'var(--accent)',
+            color: 'white',
+            borderRadius: '20px',
+            fontWeight: '700',
+            fontSize: '14px'
+          }}>
+            الحد الأقصى: {maxPoints} نقطة
+          </div>
+        </div>
+        <div style={{color: 'var(--muted)', fontSize: '13px'}}>
+          🔥 ستريكك الحالي: {userStreak} يوم - كلما زاد الستريك زادت حدود المهام
+        </div>
+      </div>
+      
+      <div className="task-manager">
+        <div className="panel">
+          <h4 style={{marginBottom: '20px'}}>إضافة مهمة جديدة</h4>
+          <div className="task-form">
+            <input
+              className="form-control"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="اسم المهمة"
+              style={{minWidth: '250px'}}
+            />
+            <input
+              className="form-control"
+              type="number"
+              min="1"
+              max={maxPoints}
+              value={points}
+              onChange={(e) => setPoints(e.target.value)}
+              placeholder={`النقاط (1-${maxPoints})`}
+              style={{width: '120px'}}
+            />
+            <label style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '10px',
+              padding: '10px 15px',
+              background: 'var(--bg)',
+              borderRadius: '10px',
+              border: '1px solid var(--border)'
+            }}>
+              <input
+                type="checkbox"
+                checked={isPublic}
+                onChange={(e) => setIsPublic(e.target.checked)}
+                style={{width: '18px', height: '18px'}}
+              />
+              عامة
+            </label>
+            <button 
+              className="btn primary"
+              onClick={handleAddTask}
+              style={{minWidth: '100px'}}
+            >
+              إضافة
+            </button>
+          </div>
+        </div>
+
+        <div className="panel">
+          <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px'}}>
+            <div className="filter-buttons">
+              <button 
+                className={`filter-btn ${activeFilter === 'all' ? 'active' : ''}`}
+                onClick={() => setActiveFilter('all')}
+              >
+                الكل ({tasks.length})
+              </button>
+              <button 
+                className={`filter-btn ${activeFilter === 'pending' ? 'active' : ''}`}
+                onClick={() => setActiveFilter('pending')}
+              >
+                المعلقة ({tasks.filter(t => !t.completed).length})
+              </button>
+              <button 
+                className={`filter-btn ${activeFilter === 'completed' ? 'active' : ''}`}
+                onClick={() => setActiveFilter('completed')}
+              >
+                المكتملة ({tasks.filter(t => t.completed).length})
+              </button>
+            </div>
+          </div>
+
+          {editingTask ? (
+            <div className="panel" style={{marginBottom: '20px'}}>
+              <h4 style={{marginBottom: '15px'}}>تعديل المهمة</h4>
+              <div className="task-form">
+                <input
+                  className="form-control"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  placeholder="اسم المهمة"
+                />
+                <input
+                  className="form-control"
+                  type="number"
+                  min="1"
+                  max={maxPoints}
+                  value={editPoints}
+                  onChange={(e) => setEditPoints(e.target.value)}
+                  placeholder="النقاط"
+                  style={{width: '120px'}}
+                />
+                <button 
+                  className="btn success"
+                  onClick={handleSaveEdit}
+                  style={{minWidth: '100px'}}
+                >
+                  حفظ
+                </button>
+                <button 
+                  className="btn danger"
+                  onClick={() => setEditingTask(null)}
+                  style={{minWidth: '100px'}}
+                >
+                  إلغاء
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {filteredTasks.length === 0 ? (
+            <div className="empty-state">
+              <div className="empty-state-icon">📝</div>
+              <div className="empty-state-text">لا توجد مهام</div>
+              <div className="empty-state-subtext">
+                {activeFilter === 'all' ? 'ابدأ بإضافة مهمتك الأولى' : 
+                 activeFilter === 'pending' ? 'لا توجد مهام معلقة حالياً' : 
+                 'لا توجد مهام مكتملة'}
+              </div>
+            </div>
+          ) : (
+            filteredTasks.slice().reverse().map(task => (
+              <div key={task.id} className="task-item">
+                <div style={{flex: 1}}>
+                  <div style={{display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '5px'}}>
+                    <div style={{fontWeight: '700', fontSize: '16px'}}>{task.name}</div>
+                    {task.completed && (
+                      <span className="badge success" style={{fontSize: '10px'}}>مكتملة</span>
+                    )}
+                  </div>
+                  <div style={{color: 'var(--muted)', fontSize: '13px'}}>
+                    {task.points} نقطة • {task.public ? 'عامة' : 'خاصة'} • 
+                    {new Date(task.createdAt).toLocaleDateString('ar-EG')}
+                  </div>
+                </div>
+                <div className="task-actions">
+                  {!task.completed ? (
+                    <>
+                      <button 
+                        className="btn success"
+                        onClick={() => completeTask(task.id)}
+                        style={{padding: '10px 15px', fontSize: '14px'}}
+                      >
+                        ✓ إكمال
+                      </button>
+                      <button 
+                        className="btn info"
+                        onClick={() => handleEditTask(task)}
+                        style={{padding: '10px 15px', fontSize: '14px'}}
+                      >
+                        ✏️ تعديل
+                      </button>
+                      <button 
+                        className="btn danger"
+                        onClick={() => handleDeleteTask(task.id)}
+                        style={{padding: '10px 15px', fontSize: '14px'}}
+                      >
+                        🗑️ حذف
+                      </button>
+                    </>
+                  ) : (
+                    <span style={{color: 'var(--success)', fontWeight: 'bold', fontSize: '14px'}}>
+                      مكتملة ✓
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FriendsManager({ db, setDb, userKey, showToast }) {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState([]);
+  const [friendRequests, setFriendRequests] = useState([]);
+  const [friends, setFriends] = useState([]);
+
+  useEffect(() => {
+    // تحميل طلبات الصداقة والأصدقاء
+    const friendships = db.friendships || {};
+    const userFriendships = friendships[userKey] || { friends: [], sentRequests: [], receivedRequests: [] };
+    
+    setFriendRequests(userFriendships.receivedRequests || []);
+    setFriends(userFriendships.friends || []);
+  }, [db, userKey]);
+
+  const handleSearch = () => {
+    if (!searchQuery.trim()) {
+      showToast('الرجاء إدخال اسم للبحث');
+      return;
+    }
+
+    const results = Object.values(db.users).filter(user => 
+      user.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      user.profile?.nickname?.toLowerCase().includes(searchQuery.toLowerCase())
+    ).filter(user => user.name !== userKey);
+
+    setSearchResults(results);
+  };
+
+  const sendFriendRequest = (targetUserId) => {
+    const updatedDb = { ...db };
+    updatedDb.friendships = updatedDb.friendships || {};
+
+    // تهيئة بيانات الصداقة للمستخدم الحالي
+    updatedDb.friendships[userKey] = updatedDb.friendships[userKey] || { friends: [], sentRequests: [], receivedRequests: [] };
+    // تهيئة بيانات الصداقة للمستخدم المستهدف
+    updatedDb.friendships[targetUserId] = updatedDb.friendships[targetUserId] || { friends: [], sentRequests: [], receivedRequests: [] };
+
+    // التحقق من عدم إرسال طلب مسبقاً
+    if (updatedDb.friendships[userKey].sentRequests.includes(targetUserId)) {
+      showToast('لقد أرسلت طلب صداقة لهذا المستخدم مسبقاً');
+      return;
+    }
+
+    // إضافة طلب الصداقة
+    updatedDb.friendships[userKey].sentRequests.push(targetUserId);
+    updatedDb.friendships[targetUserId].receivedRequests.push(userKey);
+
+    // إضافة إشعار للمستخدم المستهدف
+    updatedDb.notifications.push({
+      id: Date.now(),
+      userId: targetUserId,
+      title: 'طلب صداقة جديد 👥',
+      message: `أرسل ${db.users[userKey]?.profile?.nickname || userKey} طلب صداقة لك`,
+      type: 'message',
+      timestamp: Date.now(),
+      read: false
+    });
+
+    setDb(updatedDb);
+    writeDB(updatedDb);
+    showToast('تم إرسال طلب الصداقة');
+  };
+
+  const acceptFriendRequest = (requesterId) => {
+    const updatedDb = { ...db };
+    updatedDb.friendships = updatedDb.friendships || {};
+
+    // نقل من طلبات الواردة إلى قائمة الأصدقاء للمستخدم الحالي
+    updatedDb.friendships[userKey].receivedRequests = updatedDb.friendships[userKey].receivedRequests.filter(id => id !== requesterId);
+    updatedDb.friendships[userKey].friends.push(requesterId);
+
+    // نقل من الطلبات المرسلة إلى قائمة الأصدقاء للمستخدم المرسل
+    updatedDb.friendships[requesterId].sentRequests = updatedDb.friendships[requesterId].sentRequests.filter(id => id !== userKey);
+    updatedDb.friendships[requesterId].friends.push(userKey);
+
+    // مكافأة نقاط الصديق
+    updatedDb.users[userKey].friendPoints = (updatedDb.users[userKey].friendPoints || 0) + 500;
+    updatedDb.users[requesterId].friendPoints = (updatedDb.users[requesterId].friendPoints || 0) + 500;
+
+    // إضافة إشعار
+    updatedDb.notifications.push({
+      id: Date.now(),
+      userId: requesterId,
+      title: 'تم قبول طلب الصداقة 🎉',
+      message: `قبل ${db.users[userKey]?.profile?.nickname || userKey} طلب صداقتك`,
+      type: 'reward',
+      timestamp: Date.now(),
+      read: false
+    });
+
+    updatedDb.notifications.push({
+      id: Date.now() + 1,
+      userId: userKey,
+      title: 'تمت إضافة صديق جديد 👥',
+      message: `أنت الآن صديق مع ${db.users[requesterId]?.profile?.nickname || requesterId}`,
+      type: 'reward',
+      timestamp: Date.now(),
+      read: false
+    });
+
+    setDb(updatedDb);
+    writeDB(updatedDb);
+    showToast('تمت إضافة الصديق +500 نقطة صديق 🎉');
+  };
+
+  const removeFriend = (friendId) => {
+    if (!confirm(`هل أنت متأكد من إزالة ${db.users[friendId]?.profile?.nickname || friendId} من قائمة أصدقائك؟`)) return;
+    
+    const updatedDb = { ...db };
+    updatedDb.friendships = updatedDb.friendships || {};
+
+    // إزالة من قائمة أصدقاء المستخدم الحالي
+    updatedDb.friendships[userKey].friends = updatedDb.friendships[userKey].friends.filter(id => id !== friendId);
+    // إزالة من قائمة أصدقاء الصديق
+    updatedDb.friendships[friendId].friends = updatedDb.friendships[friendId].friends.filter(id => id !== userKey);
+
+    setDb(updatedDb);
+    writeDB(updatedDb);
+    showToast('تم إزالة الصديق');
+  };
+
+  return (
+    <div className="card">
+      <h2>👥 إدارة الأصدقاء</h2>
+      
+      <div className="panel">
+        <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '20px'}}>
+          <div>
+            <h4 style={{margin: '0'}}>رصيد نقاط الصديق</h4>
+            <div style={{color: 'var(--muted)', fontSize: '13px'}}>
+              تستخدم للدردشات والرسائل الخاصة
+            </div>
+          </div>
+          <div style={{
+            background: 'linear-gradient(135deg, #8B5CF6, #7C3AED)',
+            color: 'white',
+            padding: '12px 24px',
+            borderRadius: '20px',
+            fontWeight: '700',
+            fontSize: '18px',
+            boxShadow: '0 4px 15px rgba(139, 92, 246, 0.3)'
+          }}>
+            {db.users[userKey]?.friendPoints || 0} نقطة
+          </div>
+        </div>
+      </div>
+
+      <div className="panel">
+        <h4>ابحث عن أصدقاء</h4>
+        <div style={{ display: 'flex', gap: '10px', marginBottom: '20px' }}>
+          <input
+            className="form-control"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="ابحث باسم المستخدم أو البريد الإلكتروني"
+            style={{ flex: 1 }}
+            onKeyPress={(e) => e.key === 'Enter' && handleSearch()}
+          />
+          <button className="btn primary" onClick={handleSearch}>بحث</button>
+        </div>
+
+        {searchResults.length > 0 && (
+          <div style={{ marginBottom: '30px' }}>
+            <h4>نتائج البحث ({searchResults.length})</h4>
+            {searchResults.map(user => {
+              const friendships = db.friendships || {};
+              const userFriendships = friendships[userKey] || { friends: [], sentRequests: [], receivedRequests: [] };
+              const isFriend = userFriendships.friends.includes(user.name);
+              const requestSent = userFriendships.sentRequests.includes(user.name);
+              
+              return (
+                <div key={user.name} style={{ 
+                  display: 'flex', 
+                  alignItems: 'center', 
+                  justifyContent: 'space-between',
+                  padding: '15px',
+                  background: 'var(--bg)',
+                  borderRadius: '12px',
+                  marginBottom: '10px',
+                  border: '1px solid var(--border)'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <img 
+                      src={user.profile?.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(user.name)}&size=64`}
+                      alt="Profile"
+                      style={{ width: '50px', height: '50px', borderRadius: '50%', objectFit: 'cover' }}
+                    />
+                    <div>
+                      <div style={{ fontWeight: '600', fontSize: '15px' }}>{user.profile?.nickname || user.name}</div>
+                      <div style={{ color: 'var(--muted)', fontSize: '12px' }}>@{user.name}</div>
+                      <div style={{ color: 'var(--muted)', fontSize: '11px', marginTop: '3px' }}>
+                        {user.points || 0} نقطة • {user.studentType || 'طالب'}
+                      </div>
+                    </div>
+                  </div>
+                  <div>
+                    {isFriend ? (
+                      <span className="badge success" style={{padding: '8px 16px'}}>صديق ✓</span>
+                    ) : requestSent ? (
+                      <span className="badge warning" style={{padding: '8px 16px'}}>تم الإرسال</span>
+                    ) : (
+                      <button 
+                        className="btn success"
+                        onClick={() => sendFriendRequest(user.name)}
+                        style={{padding: '10px 20px'}}
+                      >
+                        + إرسال طلب
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <div style={{ marginBottom: '30px' }}>
+          <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px'}}>
+            <h4 style={{margin: '0'}}>طلبات الصداقة الواردة ({friendRequests.length})</h4>
+            {friendRequests.length > 0 && (
+              <button 
+                className="btn primary"
+                onClick={() => {
+                  const updatedDb = { ...db };
+                  friendRequests.forEach(request => {
+                    acceptFriendRequest(request);
+                  });
+                  showToast('تم قبول جميع الطلبات');
+                }}
+                style={{padding: '8px 16px', fontSize: '12px'}}
+              >
+                قبول الكل
+              </button>
+            )}
+          </div>
+          {friendRequests.length === 0 ? (
+            <div style={{padding: '20px', textAlign: 'center', color: 'var(--muted)'}}>
+              لا توجد طلبات صداقة جديدة
+            </div>
+          ) : (
+            friendRequests.map(request => {
+              const user = db.users[request];
+              if (!user) return null;
+              return (
+                <div key={request} style={{ 
+                  display: 'flex', 
+                  alignItems: 'center', 
+                  justifyContent: 'space-between',
+                  padding: '15px',
+                  background: 'var(--bg)',
+                  borderRadius: '12px',
+                  marginBottom: '10px',
+                  border: '2px solid var(--accent)'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <img 
+                      src={user.profile?.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(user.name)}&size=64`}
+                      alt="Profile"
+                      style={{ width: '50px', height: '50px', borderRadius: '50%', objectFit: 'cover' }}
+                    />
+                    <div>
+                      <div style={{ fontWeight: '600', fontSize: '15px' }}>{user.profile?.nickname || user.name}</div>
+                      <div style={{ color: 'var(--muted)', fontSize: '12px' }}>@{user.name}</div>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '10px' }}>
+                    <button 
+                      className="btn success"
+                      onClick={() => acceptFriendRequest(request)}
+                      style={{padding: '10px 20px'}}
+                    >
+                      ✓ قبول
+                    </button>
+                    <button 
+                      className="btn danger"
+                      onClick={() => {
+                        const updatedDb = { ...db };
+                        updatedDb.friendships[userKey].receivedRequests = 
+                          updatedDb.friendships[userKey].receivedRequests.filter(id => id !== request);
+                        setDb(updatedDb);
+                        writeDB(updatedDb);
+                        showToast('تم رفض الطلب');
+                      }}
+                      style={{padding: '10px 20px'}}
+                    >
+                      ✗ رفض
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        <div>
+          <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px'}}>
+            <h4 style={{margin: '0'}}>قائمة أصدقائك ({friends.length})</h4>
+            {friends.length > 0 && (
+              <div style={{color: 'var(--muted)', fontSize: '12px'}}>
+                500 نقطة صديق لكل إضافة جديدة
+              </div>
+            )}
+          </div>
+          {friends.length === 0 ? (
+            <div style={{padding: '40px 20px', textAlign: 'center', color: 'var(--muted)'}}>
+              <div style={{fontSize: '48px', marginBottom: '15px', opacity: '0.5'}}>👥</div>
+              <div>ليس لديك أصدقاء بعد</div>
+              <div style={{fontSize: '12px', marginTop: '8px'}}>ابحث عن أصدقاء وأرسل لهم طلبات صداقة</div>
+            </div>
+          ) : (
+            friends.map(friend => {
+              const user = db.users[friend];
+              if (!user) return null;
+              return (
+                <div key={friend} style={{ 
+                  display: 'flex', 
+                  alignItems: 'center', 
+                  justifyContent: 'space-between',
+                  padding: '15px',
+                  background: 'var(--bg)',
+                  borderRadius: '12px',
+                  marginBottom: '10px',
+                  border: '1px solid var(--border)',
+                  transition: 'all 0.3s ease'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <img 
+                      src={user.profile?.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(user.name)}&size=64`}
+                      alt="Profile"
+                      style={{ width: '50px', height: '50px', borderRadius: '50%', objectFit: 'cover' }}
+                    />
+                    <div>
+                      <div style={{ fontWeight: '600', fontSize: '15px' }}>{user.profile?.nickname || user.name}</div>
+                      <div style={{ color: 'var(--muted)', fontSize: '12px' }}>
+                        {user.points || 0} نقطة • {user.studentType || 'طالب'}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '5px' }}>
+                        <div style={{
+                          width: '8px',
+                          height: '8px',
+                          borderRadius: '50%',
+                          background: user.profile?.status === 'online' ? 'var(--success)' : 'var(--muted)'
+                        }} />
+                        <div style={{color: 'var(--muted)', fontSize: '11px'}}>
+                          {user.profile?.status === 'online' ? 'نشط الآن' : 'غير متصل'}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '10px' }}>
+                    <button 
+                      className="btn info"
+                      onClick={() => {
+                        // الانتقال للدردشة مع الصديق
+                        setView('messages');
+                        // يمكن هنا تعيين الصديق كمستقبل للرسائل
+                      }}
+                      style={{padding: '8px 16px', fontSize: '12px'}}
+                    >
+                      💬 دردشة
+                    </button>
+                    <button 
+                      className="btn danger"
+                      onClick={() => removeFriend(friend)}
+                      style={{padding: '8px 16px', fontSize: '12px'}}
+                    >
+                      🗑️ إزالة
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function EnhancedChat({ db, setDb, userKey, showToast }) {
+  const [messageText, setMessageText] = useState("");
+  const [selectedUser, setSelectedUser] = useState(null);
+  const [conversations, setConversations] = useState([]);
+  const [useFriendPoints, setUseFriendPoints] = useState(false);
+  const [selectedEmoji, setSelectedEmoji] = useState(null);
+  const [recording, setRecording] = useState(false);
+  const [activeTab, setActiveTab] = useState('chat'); // chat, emojis, slots
+  
+  const user = db.users[userKey];
+  const friendPoints = user?.friendPoints || 0;
+  const chatSlots = user?.chatSlots || db.chatSystem?.slots || 5;
+  const purchasedEmojis = user?.purchasedEmojis || [];
+
+  const friends = db.friendships?.[userKey]?.friends || [];
+
+  const sendMessage = () => {
+    if (!selectedUser) {
+      showToast("الرجاء اختيار مستخدم للدردشة");
+      return;
+    }
+
+    if (!messageText.trim() && !selectedEmoji) {
+      showToast("الرجاء كتابة رسالة أو اختيار إيموجي");
+      return;
+    }
+
+    // التحقق من السلوتس
+    if (chatSlots <= 0) {
+      showToast("لا تملك سلوتس كافية، يرجى شراء المزيد من المتجر");
+      return;
+    }
+
+    // التحقق من نقاط الصديق إذا تم تفعيلها
+    if (useFriendPoints && friendPoints <= 0) {
+      showToast("ليس لديك نقاط صديق كافية");
+      return;
+    }
+
+    const newMessage = {
+      id: `msg_${Date.now()}`,
+      sender: userKey,
+      receiver: selectedUser,
+      text: messageText.trim() + (selectedEmoji ? ` ${selectedEmoji}` : ''),
+      timestamp: Date.now(),
+      read: false,
+      type: selectedEmoji ? 'emoji' : 'text',
+      usedFriendPoints: useFriendPoints,
+      isVoiceMessage: false
+    };
+
+    const updatedDb = { ...db };
+    updatedDb.messages = updatedDb.messages || [];
+    updatedDb.messages.push(newMessage);
+
+    // خصم نقاط الصديق إذا تم تفعيلها
+    if (useFriendPoints) {
+      updatedDb.users[userKey].friendPoints = friendPoints - 1;
+      newMessage.cost = "1 نقطة صديق";
+    }
+
+    // خصم سلوت
+    updatedDb.users[userKey].chatSlots = chatSlots - 1;
+
+    // إضافة إشعار للمستقبل
+    updatedDb.notifications.push({
+      id: Date.now(),
+      userId: selectedUser,
+      title: 'رسالة جديدة 💬',
+      message: `رسالة جديدة من ${user.profile?.nickname || userKey}`,
+      type: 'message',
+      timestamp: Date.now(),
+      read: false
+    });
+
+    setDb(updatedDb);
+    writeDB(updatedDb);
+    
+    setMessageText("");
+    setSelectedEmoji(null);
+    showToast("تم إرسال الرسالة" + (useFriendPoints ? " (خصم 1 نقطة صديق)" : ""));
+  };
+
+  const sendVoiceMessage = () => {
+    if (!selectedUser) {
+      showToast("الرجاء اختيار مستخدم للدردشة");
+      return;
+    }
+
+    if (chatSlots <= 0) {
+      showToast("لا تملك سلوتس كافية");
+      return;
+    }
+
+    // محاكاة تسجيل صوتي
+    setRecording(true);
+    setTimeout(() => {
+      setRecording(false);
+      
+      const newMessage = {
+        id: `voice_${Date.now()}`,
+        sender: userKey,
+        receiver: selectedUser,
+        text: "🎤 رسالة صوتية",
+        timestamp: Date.now(),
+        read: false,
+        type: 'voice',
+        duration: "3 ثواني",
+        isVoiceMessage: true
+      };
+
+      const updatedDb = { ...db };
+      updatedDb.messages = updatedDb.messages || [];
+      updatedDb.messages.push(newMessage);
+      updatedDb.users[userKey].chatSlots = chatSlots - 1;
+
+      setDb(updatedDb);
+      writeDB(updatedDb);
+      showToast("تم إرسال الرسالة الصوتية");
+    }, 3000);
+  };
+
+  const getConversationMessages = (userId) => {
+    return (db.messages || [])
+      .filter(msg => 
+        (msg.sender === userKey && msg.receiver === userId) ||
+        (msg.sender === userId && msg.receiver === userKey)
+      )
+      .sort((a, b) => a.timestamp - b.timestamp);
+  };
+
+  return (
+    <div className="card">
+      <h2>💬 الدردشة المحسنة</h2>
+      
+      <div className="panel" style={{marginBottom: '20px'}}>
+        <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
+          <div>
+            <h4 style={{margin: '0'}}>رصيد الدردشة</h4>
+            <div style={{color: 'var(--muted)', fontSize: '13px'}}>
+              نقاط الصديق: {friendPoints} نقطة • السلوتس: {chatSlots}
+            </div>
+          </div>
+          <button 
+            className="btn primary"
+            onClick={() => setView('store')}
+            style={{padding: '10px 20px'}}
+          >
+            شراء من المتجر 🏪
+          </button>
+        </div>
+      </div>
+
+      <div style={{display: 'flex', gap: '20px', height: '500px'}}>
+        {/* قائمة الأصدقاء */}
+        <div style={{
+          width: '300px',
+          background: 'var(--card)',
+          borderRadius: '12px',
+          padding: '20px',
+          overflowY: 'auto',
+          border: '1px solid var(--border)'
+        }}>
+          <h4 style={{marginBottom: '20px'}}>أصدقاؤك ({friends.length})</h4>
+          
+          {friends.length === 0 ? (
+            <div style={{textAlign: 'center', color: 'var(--muted)', padding: '40px 0'}}>
+              <div style={{fontSize: '48px', marginBottom: '20px'}}>👥</div>
+              <div>لا توجد أصدقاء بعد</div>
+            </div>
+          ) : (
+            friends.map(friend => {
+              const user = db.users[friend];
+              if (!user) return null;
+              
+              const unreadCount = (db.messages || []).filter(m => 
+                m.sender === friend && m.receiver === userKey && !m.read
+              ).length;
+              
+              return (
+                <div
+                  key={friend}
+                  style={{
+                    padding: '15px',
+                    marginBottom: '10px',
+                    background: selectedUser === friend ? 'rgba(59, 130, 246, 0.1)' : 'var(--bg)',
+                    borderRadius: '12px',
+                    border: `2px solid ${selectedUser === friend ? 'var(--accent)' : 'var(--border)'}`,
+                    cursor: 'pointer',
+                    transition: 'all 0.3s ease',
+                    position: 'relative'
+                  }}
+                  onClick={() => setSelectedUser(friend)}
+                >
+                  <div style={{display: 'flex', alignItems: 'center', gap: '12px'}}>
+                    <img 
+                      src={user.profile?.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(friend)}&size=64`}
+                      alt="Profile"
+                      style={{
+                        width: '45px',
+                        height: '45px',
+                        borderRadius: '50%',
+                        objectFit: 'cover'
+                      }}
+                    />
+                    <div style={{flex: 1}}>
+                      <div style={{fontWeight: '600', fontSize: '14px'}}>
+                        {user.profile?.nickname || friend}
+                      </div>
+                      <div style={{color: 'var(--muted)', fontSize: '11px'}}>
+                        {user.profile?.status === 'online' ? '🟢 متصل' : '⚫ غير متصل'}
+                      </div>
+                    </div>
+                    {unreadCount > 0 && (
+                      <div style={{
+                        background: 'var(--accent)',
+                        color: 'white',
+                        width: '20px',
+                        height: '20px',
+                        borderRadius: '50%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: '10px',
+                        fontWeight: 'bold'
+                      }}>
+                        {unreadCount}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+        
+        {/* منطقة الدردشة */}
+        <div style={{
+          flex: 1,
+          display: 'flex',
+          flexDirection: 'column',
+          background: 'var(--card)',
+          borderRadius: '12px',
+          border: '1px solid var(--border)',
+          overflow: 'hidden'
+        }}>
+          {selectedUser ? (
+            <>
+              {/* رأس المحادثة */}
+              <div style={{
+                padding: '20px',
+                borderBottom: '1px solid var(--border)',
+                background: 'var(--bg)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '15px'
+              }}>
+                <img 
+                  src={db.users[selectedUser]?.profile?.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(selectedUser)}&size=64`}
+                  alt="Profile"
+                  style={{
+                    width: '50px',
+                    height: '50px',
+                    borderRadius: '50%',
+                    objectFit: 'cover'
+                  }}
+                />
+                <div style={{flex: 1}}>
+                  <div style={{fontWeight: '700', fontSize: '16px'}}>
+                    {db.users[selectedUser]?.profile?.nickname || selectedUser}
+                  </div>
+                  <div style={{color: 'var(--muted)', fontSize: '12px'}}>
+                    {db.users[selectedUser]?.friendPoints || 0} نقطة صديق
+                  </div>
+                </div>
+                <div style={{
+                  padding: '8px 16px',
+                  background: 'linear-gradient(135deg, #8B5CF6, #7C3AED)',
+                  color: 'white',
+                  borderRadius: '20px',
+                  fontSize: '12px',
+                  fontWeight: '600'
+                }}>
+                  السلوتس: {chatSlots}
+                </div>
+              </div>
+              
+              {/* الرسائل */}
+              <div style={{
+                flex: 1,
+                padding: '20px',
+                overflowY: 'auto',
+                background: 'var(--bg)'
+              }}>
+                {getConversationMessages(selectedUser).length === 0 ? (
+                  <div style={{textAlign: 'center', color: 'var(--muted)', padding: '40px 0'}}>
+                    <div style={{fontSize: '48px', marginBottom: '20px'}}>💭</div>
+                    <div>ابدأ محادثة جديدة</div>
+                  </div>
+                ) : (
+                  getConversationMessages(selectedUser).map(msg => {
+                    const isSender = msg.sender === userKey;
+                    return (
+                      <div
+                        key={msg.id}
+                        style={{
+                          marginBottom: '15px',
+                          textAlign: isSender ? 'left' : 'right',
+                          animation: 'fadeIn 0.3s ease-out'
+                        }}
+                      >
+                        <div style={{
+                          display: 'inline-block',
+                          maxWidth: '70%',
+                          padding: '12px 18px',
+                          background: isSender ? 'var(--accent)' : 'var(--card)',
+                          color: isSender ? 'white' : 'var(--fg)',
+                          borderRadius: isSender ? '18px 18px 0 18px' : '18px 18px 18px 0',
+                          border: `1px solid ${isSender ? 'var(--accent)' : 'var(--border)'}`,
+                          boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
+                        }}>
+                          <div style={{display: 'flex', alignItems: 'center', gap: '8px'}}>
+                            {msg.isVoiceMessage && <span>🎤</span>}
+                            <div>{msg.text}</div>
+                          </div>
+                          <div style={{
+                            fontSize: '10px',
+                            color: isSender ? 'rgba(255,255,255,0.7)' : 'var(--muted)',
+                            marginTop: '5px',
+                            textAlign: 'right'
+                          }}>
+                            {new Date(msg.timestamp).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
+                            {msg.usedFriendPoints && ' • 1 نقطة'}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+              
+              {/* أدوات الدردشة */}
+              <div style={{
+                padding: '15px',
+                borderTop: '1px solid var(--border)',
+                background: 'var(--bg)'
+              }}>
+                <div style={{display: 'flex', flexWrap: 'wrap', gap: '10px', marginBottom: '10px'}}>
+                  <button 
+                    className={`btn ${useFriendPoints ? 'primary' : ''}`}
+                    onClick={() => setUseFriendPoints(!useFriendPoints)}
+                    style={{padding: '8px 16px', fontSize: '12px'}}
+                  >
+                    💬 نقاط صديق {useFriendPoints ? '✓' : ''}
+                  </button>
+                  
+                  <button 
+                    className="btn warning"
+                    onClick={sendVoiceMessage}
+                    disabled={recording || chatSlots <= 0}
+                    style={{padding: '8px 16px', fontSize: '12px'}}
+                  >
+                    {recording ? '● تسجيل...' : '🎤 صوتي'}
+                  </button>
+
+                  <select 
+                    className="form-control"
+                    value={selectedEmoji || ''}
+                    onChange={(e) => setSelectedEmoji(e.target.value)}
+                    style={{width: '120px', fontSize: '14px'}}
+                  >
+                    <option value="">اختر إيموجي</option>
+                    <option value="😀">😀 مبتسم</option>
+                    <option value="😂">😂 ضحك</option>
+                    <option value="🥰">🥰 حب</option>
+                    <option value="😎">😎 رائع</option>
+                    <option value="🤔">🤔 تفكير</option>
+                    <option value="🎉">🎉 احتفال</option>
+                  </select>
+                </div>
+                
+                <div style={{display: 'flex', gap: '10px'}}>
+                  <input
+                    className="form-control"
+                    value={messageText}
+                    onChange={(e) => setMessageText(e.target.value)}
+                    placeholder="اكتب رسالتك هنا..."
+                    onKeyPress={(e) => e.key === 'Enter' && sendMessage()}
+                    style={{flex: 1}}
+                    disabled={chatSlots <= 0}
+                  />
+                  <button 
+                    className="btn primary"
+                    onClick={sendMessage}
+                    disabled={(!messageText.trim() && !selectedEmoji) || chatSlots <= 0}
+                    style={{minWidth: '100px'}}
+                  >
+                    إرسال
+                  </button>
+                </div>
+                
+                {chatSlots <= 0 && (
+                  <div style={{
+                    marginTop: '10px',
+                    padding: '10px',
+                    background: 'rgba(239, 68, 68, 0.1)',
+                    color: 'var(--danger)',
+                    borderRadius: '8px',
+                    fontSize: '12px',
+                    textAlign: 'center'
+                  }}>
+                    ⚠️ انتهت السلوتس! يرجى شراء المزيد من المتجر
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              height: '100%',
+              color: 'var(--muted)',
+              textAlign: 'center',
+              padding: '40px'
+            }}>
+              <div>
+                <div style={{fontSize: '64px', marginBottom: '20px'}}>💬</div>
+                <div style={{fontSize: '18px', marginBottom: '10px', fontWeight: '600'}}>
+                  اختر صديقاً للدردشة
+                </div>
+                <div style={{fontSize: '14px'}}>
+                  اختر من قائمة الأصدقاء لبدء محادثة
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AIImageScanner({ db, setDb, userKey, showToast }) {
+  const [image, setImage] = useState(null);
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [history, setHistory] = useState([]);
+
+  useEffect(() => {
+    const userHistory = db.aiSystem?.imageScanner?.filter(item => item.userId === userKey) || [];
+    setHistory(userHistory.slice(-5).reverse());
+  }, [db.aiSystem?.imageScanner, userKey]);
+
+  const handleImageUpload = (event) => {
+    const file = event.target.files[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        setImage(e.target.result);
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const scanImage = () => {
+    if (!image) {
+      showToast('الرجاء رفع صورة أولاً');
+      return;
+    }
+
+    const user = db.users[userKey];
+    const userPoints = user.points || 0;
+
+    setLoading(true);
+    // محاكاة عملية الذكاء الاصطناعي
+    setTimeout(() => {
+      const random = Math.random();
+      const updatedDb = { ...db };
+      const user = updatedDb.users[userKey];
+      
+      // إنشاء نتيجة الفحص
+      const scanResult = {
+        id: Date.now(),
+        userId: userKey,
+        timestamp: Date.now(),
+        image: image,
+        success: random > 0.5,
+        confidence: Math.floor(random * 100)
+      };
+
+      if (random > 0.7) {
+        // نجاح عالي
+        const pointsEarned = Math.floor(Math.random() * 30) + 20;
+        user.points = userPoints + pointsEarned;
+        scanResult.points = pointsEarned;
+        scanResult.message = 'فحص ممتاز! الحل صحيح تماماً';
+        scanResult.status = 'excellent';
+        showToast(`ممتاز! لقد ربحت ${pointsEarned} نقطة 🎉`);
+      } else if (random > 0.5) {
+        // نجاح متوسط
+        const pointsEarned = Math.floor(Math.random() * 20) + 10;
+        user.points = userPoints + pointsEarned;
+        scanResult.points = pointsEarned;
+        scanResult.message = 'فحص جيد! معظم الإجابات صحيحة';
+        scanResult.status = 'good';
+        showToast(`جيد! لقد ربحت ${pointsEarned} نقطة 👍`);
+      } else if (random > 0.3) {
+        // فشل بسيط
+        const pointsLost = Math.floor(Math.random() * 15) + 5;
+        user.points = userPoints - pointsLost;
+        scanResult.points = -pointsLost;
+        scanResult.message = 'تحتاج إلى تحسين! بعض الأخطاء موجودة';
+        scanResult.status = 'wrong';
+        showToast(`للأسف! لقد خسرت ${pointsLost} نقطة ⚠️`);
+      } else {
+        // فشل كبير
+        const pointsLost = Math.floor(Math.random() * 25) + 15;
+        user.points = userPoints - pointsLost;
+        scanResult.points = -pointsLost;
+        scanResult.message = 'WORNG! تحتاج إلى دراسة أكثر';
+        scanResult.status = 'wrong_high';
+        showToast(`خطأ كبير! لقد خسرت ${pointsLost} نقطة ❌`);
+      }
+
+      // إضافة إلى التاريخ
+      updatedDb.aiSystem = updatedDb.aiSystem || {};
+      updatedDb.aiSystem.imageScanner = updatedDb.aiSystem.imageScanner || [];
+      updatedDb.aiSystem.imageScanner.push(scanResult);
+
+      // إضافة إشعار
+      updatedDb.notifications.push({
+        id: Date.now(),
+        userId: userKey,
+        title: scanResult.success ? 'فحص ناجح! 📸' : 'فحص غير ناجح ⚠️',
+        message: scanResult.message,
+        type: 'points_update',
+        timestamp: Date.now(),
+        read: false
+      });
+
+      setDb(updatedDb);
+      writeDB(updatedDb);
+      setResult(scanResult);
+      setLoading(false);
+    }, 2000);
+  };
+
+  const getStatusColor = (status) => {
+    switch (status) {
+      case 'excellent': return 'var(--success)';
+      case 'good': return 'var(--warning)';
+      case 'wrong': return 'var(--danger)';
+      case 'wrong_high': return '#dc2626';
+      default: return 'var(--muted)';
+    }
+  };
+
+  return (
+    <div className="card">
+      <h2>📸 فحص الصور بالذكاء الاصطناعي</h2>
+      
+      <div className="panel">
+        <div style={{
+          padding: '20px',
+          background: 'linear-gradient(135deg, rgba(59, 130, 246, 0.1), rgba(139, 92, 246, 0.1))',
+          borderRadius: '12px',
+          marginBottom: '25px'
+        }}>
+          <h4 style={{marginBottom: '10px'}}>كيف يعمل النظام؟</h4>
+          <div style={{color: 'var(--muted)', fontSize: '13px', lineHeight: '1.6'}}>
+            1. قم برفع صورة تحتوي على تمرين أو واجب مدرسي<br/>
+            2. سيقوم الذكاء الاصطناعي بفحص الصورة وتحليل الإجابات<br/>
+            3. إذا كانت الإجابات صحيحة: تربح نقاط (20-50 نقطة)<br/>
+            4. إذا كانت بها أخطاء: تخسر نقاط (5-40 نقطة)<br/>
+            5. إذا لم يكن لديك نقاط كافية: سيتم وضعك في سالب
+          </div>
+        </div>
+
+        <div style={{textAlign: 'center', margin: '20px 0'}}>
+          {image ? (
+            <img src={image} alt="Uploaded" style={{ maxWidth: '300px', maxHeight: '300px', borderRadius: '12px' }} />
+          ) : (
+            <div style={{ 
+              padding: '40px', 
+              border: '2px dashed var(--border)', 
+              borderRadius: '12px',
+              background: 'var(--bg)',
+              cursor: 'pointer'
+            }} onClick={() => document.getElementById('imageUpload').click()}>
+              <div style={{ fontSize: '48px', marginBottom: '15px' }}>📷</div>
+              <p>انقر لرفع صورة</p>
+              <div style={{color: 'var(--muted)', fontSize: '12px', marginTop: '5px'}}>
+                يدعم: JPG, PNG, GIF (الحد الأقصى 5MB)
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div style={{ marginBottom: '20px', textAlign: 'center' }}>
+          <label className="btn primary" style={{ display: 'inline-block', marginRight: '10px' }}>
+            📁 رفع صورة
+            <input 
+              id="imageUpload"
+              type="file" 
+              accept="image/*" 
+              onChange={handleImageUpload} 
+              style={{ display: 'none' }} 
+            />
+          </label>
+          
+          <button 
+            className="btn secondary" 
+            onClick={scanImage} 
+            disabled={loading || !image}
+            style={{ minWidth: '150px' }}
+          >
+            {loading ? (
+              <>
+                <div style={{
+                  display: 'inline-block',
+                  width: '16px',
+                  height: '16px',
+                  border: '2px solid white',
+                  borderTop: '2px solid transparent',
+                  borderRadius: '50%',
+                  marginRight: '8px',
+                  animation: 'rotate 1s linear infinite'
+                }} />
+                جاري الفحص...
+              </>
+            ) : '🔍 بدء الفحص'}
+          </button>
+        </div>
+
+        {result && (
+          <div style={{ 
+            marginTop: '20px', 
+            padding: '25px', 
+            background: result.success ? 'rgba(16, 185, 129, 0.1)' : 'rgba(239, 68, 68, 0.1)',
+            borderRadius: '12px',
+            border: `2px solid ${getStatusColor(result.status)}`,
+            animation: 'fadeIn 0.5s ease-out'
+          }}>
+            <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '15px'}}>
+              <h4 style={{margin: '0', color: getStatusColor(result.status)}}>
+                {result.success ? '🎉 نجاح' : '❌ يحتاج تحسين'}
+              </h4>
+              <div style={{
+                padding: '6px 12px',
+                background: getStatusColor(result.status),
+                color: 'white',
+                borderRadius: '20px',
+                fontSize: '12px',
+                fontWeight: '700'
+              }}>
+                {result.points > 0 ? '+' : ''}{result.points} نقطة
+              </div>
+            </div>
+            <p style={{marginBottom: '15px', fontSize: '14px'}}>{result.message}</p>
+            <div style={{color: 'var(--muted)', fontSize: '12px'}}>
+              ثقة النظام: {result.confidence}% • {new Date(result.timestamp).toLocaleString('ar-EG')}
+            </div>
+          </div>
+        )}
+
+        {history.length > 0 && (
+          <div style={{ marginTop: '30px' }}>
+            <h4 style={{marginBottom: '15px'}}>تاريخ الفحوصات</h4>
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))',
+              gap: '15px'
+            }}>
+              {history.map(item => (
+                <div 
+                  key={item.id}
+                  style={{
+                    padding: '15px',
+                    background: 'var(--bg)',
+                    borderRadius: '12px',
+                    border: `2px solid ${getStatusColor(item.status)}`,
+                    textAlign: 'center'
+                  }}
+                >
+                  <div style={{
+                    fontSize: '24px',
+                    marginBottom: '10px',
+                    color: getStatusColor(item.status)
+                  }}>
+                    {item.success ? '✓' : '✗'}
+                  </div>
+                  <div style={{
+                    fontSize: '18px',
+                    fontWeight: '700',
+                    color: getStatusColor(item.status),
+                    marginBottom: '5px'
+                  }}>
+                    {item.points > 0 ? '+' : ''}{item.points}
+                  </div>
+                  <div style={{color: 'var(--muted)', fontSize: '11px'}}>
+                    {new Date(item.timestamp).toLocaleDateString('ar-EG')}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div style={{
+          marginTop: '30px',
+          padding: '20px',
+          background: 'rgba(245, 158, 11, 0.1)',
+          borderRadius: '12px',
+          border: '1px solid var(--warning)'
+        }}>
+          <h5 style={{marginBottom: '10px', color: 'var(--warning)'}}>⚠️ تنبيهات مهمة</h5>
+          <div style={{color: 'var(--muted)', fontSize: '13px', lineHeight: '1.6'}}>
+            • إذا وصلت نقاطك إلى سالب، يجب إكمال مهام لتعويض النقاط<br/>
+            • يمكنك رفع 3 صور يومياً كحد أقصى<br/>
+            • الصور التي تحتوي على إجابات خاطئة متعمدة قد تؤدي إلى حظر<br/>
+            • النتائج تتحسن مع زيادة دقة الصورة ووضوحها
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AIExercises({ db, setDb, userKey, showToast }) {
+  const [difficulty, setDifficulty] = useState('easy');
+  const [exerciseType, setExerciseType] = useState('math');
+  const [currentExercise, setCurrentExercise] = useState(null);
+  const [userAnswer, setUserAnswer] = useState('');
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [history, setHistory] = useState([]);
+
+  const exerciseTypes = {
+    math: ['جبر', 'هندسة', 'حساب', 'إحصاء'],
+    science: ['فيزياء', 'كيمياء', 'أحياء', 'جيولوجيا'],
+    arabic: ['نحو', 'صرف', 'بلاغة', 'أدب'],
+    english: ['Grammar', 'Vocabulary', 'Reading', 'Writing']
+  };
+
+  const difficulties = {
+    easy: { name: 'سهلة', points: 10, time: 5 },
+    medium: { name: 'متوسطة', points: 20, time: 10 },
+    hard: { name: 'صعبة', points: 30, time: 15 },
+    expert: { name: 'خبير', points: 50, time: 20 }
+  };
+
+  const generateExercise = () => {
+    setLoading(true);
+    
+    // محاكاة توليد التمرين
+    setTimeout(() => {
+      const exercises = {
+        math: [
+          {
+            question: "احسب: (12 + 8) × 3 ÷ 4",
+            options: ["15", "12", "18", "20"],
+            correct: 0,
+            explanation: "(12 + 8) = 20، 20 × 3 = 60، 60 ÷ 4 = 15"
+          },
+          {
+            question: "ما هو مساحة المستطيل الذي طوله 8 سم وعرضه 5 سم؟",
+            options: ["40 سم²", "35 سم²", "45 سم²", "50 سم²"],
+            correct: 0,
+            explanation: "مساحة المستطيل = الطول × العرض = 8 × 5 = 40 سم²"
+          }
+        ],
+        science: [
+          {
+            question: "ما هو العنصر الكيميائي الذي رمزه 'O'؟",
+            options: ["ذهب", "أكسجين", "حديد", "كربون"],
+            correct: 1,
+            explanation: "الرمز 'O' يمثل عنصر الأكسجين"
+          }
+        ],
+        arabic: [
+          {
+            question: "ما هو الفعل المضارع في الجملة: 'الطلاب يدرسون بجد'؟",
+            options: ["الطلاب", "يدرسون", "بجد", "جميع ما سبق"],
+            correct: 1,
+            explanation: "يدرسون هو الفعل المضارع لأنه يدل على حدث مستمر"
+          }
+        ],
+        english: [
+          {
+            question: "Choose the correct sentence:",
+            options: [
+              "She go to school every day",
+              "She goes to school every day", 
+              "She going to school every day",
+              "She gone to school every day"
+            ],
+            correct: 1,
+            explanation: "With 'she' we use 'goes' in present simple"
+          }
+        ]
+      };
+
+      const typeExercises = exercises[exerciseType] || exercises.math;
+      const randomExercise = typeExercises[Math.floor(Math.random() * typeExercises.length)];
+      
+      setCurrentExercise({
+        ...randomExercise,
+        difficulty: difficulty,
+        type: exerciseType,
+        points: difficulties[difficulty].points,
+        timeLimit: difficulties[difficulty].time
+      });
+      setLoading(false);
+      setResult(null);
+      setUserAnswer('');
+    }, 1000);
+  };
+
+  const checkAnswer = () => {
+    if (!userAnswer && userAnswer !== 0) {
+      showToast('الرجاء إدخال إجابتك');
+      return;
+    }
+
+    const isCorrect = parseInt(userAnswer) === currentExercise.correct;
+    const updatedDb = { ...db };
+    const user = updatedDb.users[userKey];
+    const pointsChange = isCorrect ? currentExercise.points : -Math.floor(currentExercise.points / 2);
+
+    user.points = (user.points || 0) + pointsChange;
+
+    // حفظ التاريخ
+    const exerciseResult = {
+      id: Date.now(),
+      userId: userKey,
+      question: currentExercise.question,
+      userAnswer: parseInt(userAnswer),
+      correctAnswer: currentExercise.correct,
+      points: pointsChange,
+      timestamp: Date.now(),
+      difficulty: difficulty,
+      type: exerciseType
+    };
+
+    updatedDb.aiSystem = updatedDb.aiSystem || {};
+    updatedDb.aiSystem.exercises = updatedDb.aiSystem.exercises || [];
+    updatedDb.aiSystem.exercises.push(exerciseResult);
+
+    // إضافة إشعار
+    updatedDb.notifications.push({
+      id: Date.now(),
+      userId: userKey,
+      title: isCorrect ? 'إجابة صحيحة! 🎉' : 'إجابة خاطئة ⚠️',
+      message: isCorrect ? 
+        `لقد حصلت على ${pointsChange} نقطة` : 
+        `لقد خسرت ${Math.abs(pointsChange)} نقطة، حاول مرة أخرى`,
+      type: 'points_update',
+      timestamp: Date.now(),
+      read: false
+    });
+
+    setDb(updatedDb);
+    writeDB(updatedDb);
+    setResult({
+      isCorrect,
+      pointsChange,
+      explanation: currentExercise.explanation,
+      correctAnswer: currentExercise.options[currentExercise.correct]
+    });
+    showToast(isCorrect ? `إجابة صحيحة! +${pointsChange} نقطة` : `إجابة خاطئة! ${pointsChange} نقطة`);
+  };
+
+  return (
+    <div className="card">
+      <h2>🧠 تمارين الذكاء الاصطناعي</h2>
+      
+      <div className="panel">
+        <div style={{display: 'flex', gap: '20px', marginBottom: '30px', flexWrap: 'wrap'}}>
+          <div style={{flex: 1}}>
+            <label style={{display: 'block', marginBottom: '8px', fontWeight: '500'}}>المادة الدراسية</label>
+            <select
+              className="form-control"
+              value={exerciseType}
+              onChange={(e) => setExerciseType(e.target.value)}
+            >
+              <option value="math">رياضيات</option>
+              <option value="science">علوم</option>
+              <option value="arabic">لغة عربية</option>
+              <option value="english">لغة إنجليزية</option>
+            </select>
+          </div>
+          
+          <div style={{flex: 1}}>
+            <label style={{display: 'block', marginBottom: '8px', fontWeight: '500'}}>مستوى الصعوبة</label>
+            <select
+              className="form-control"
+              value={difficulty}
+              onChange={(e) => setDifficulty(e.target.value)}
+            >
+              <option value="easy">سهلة (10 نقاط)</option>
+              <option value="medium">متوسطة (20 نقطة)</option>
+              <option value="hard">صعبة (30 نقطة)</option>
+              <option value="expert">خبير (50 نقطة)</option>
+            </select>
+          </div>
+          
+          <div style={{flex: 1, display: 'flex', alignItems: 'flex-end'}}>
+            <button 
+              className="btn primary"
+              onClick={generateExercise}
+              disabled={loading}
+              style={{width: '100%'}}
+            >
+              {loading ? 'جاري التوليد...' : '🎲 توليد تمرين'}
+            </button>
+          </div>
+        </div>
+
+        {currentExercise && (
+          <div style={{
+            padding: '30px',
+            background: 'var(--bg)',
+            borderRadius: '12px',
+            border: '2px solid var(--border)',
+            marginBottom: '25px',
+            animation: 'fadeIn 0.5s ease-out'
+          }}>
+            <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px'}}>
+              <div>
+                <h3 style={{margin: '0', marginBottom: '5px'}}>{currentExercise.question}</h3>
+                <div style={{color: 'var(--muted)', fontSize: '13px'}}>
+                  {difficulties[currentExercise.difficulty].name} • {currentExercise.points} نقطة • 
+                  الوقت: {currentExercise.timeLimit} دقيقة
+                </div>
+              </div>
+              <div style={{
+                padding: '8px 16px',
+                background: 'var(--accent)',
+                color: 'white',
+                borderRadius: '20px',
+                fontSize: '12px',
+                fontWeight: '700'
+              }}>
+                {exerciseTypes[exerciseType]?.[0] || 'رياضيات'}
+              </div>
+            </div>
+
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+              gap: '15px',
+              marginBottom: '25px'
+            }}>
+              {currentExercise.options.map((option, index) => (
+                <div
+                  key={index}
+                  style={{
+                    padding: '15px',
+                    background: userAnswer == index ? 'rgba(59, 130, 246, 0.1)' : 'var(--card)',
+                    borderRadius: '10px',
+                    border: `2px solid ${userAnswer == index ? 'var(--accent)' : 'var(--border)'}`,
+                    cursor: 'pointer',
+                    transition: 'all 0.3s ease',
+                    textAlign: 'center'
+                  }}
+                  onClick={() => setUserAnswer(index)}
+                >
+                  <div style={{fontWeight: '600', fontSize: '16px'}}>{option}</div>
+                  <div style={{color: 'var(--muted)', fontSize: '12px', marginTop: '5px'}}>
+                    الخيار {index + 1}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {!result ? (
+              <button 
+                className="btn success"
+                onClick={checkAnswer}
+                disabled={!userAnswer && userAnswer !== 0}
+                style={{width: '100%', padding: '15px', fontSize: '16px'}}
+              >
+                ✓ التحقق من الإجابة
+              </button>
+            ) : (
+              <div style={{
+                padding: '25px',
+                background: result.isCorrect ? 'rgba(16, 185, 129, 0.1)' : 'rgba(239, 68, 68, 0.1)',
+                borderRadius: '12px',
+                border: `2px solid ${result.isCorrect ? 'var(--success)' : 'var(--danger)'}`,
+                marginBottom: '20px'
+              }}>
+                <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '15px'}}>
+                  <h4 style={{margin: '0', color: result.isCorrect ? 'var(--success)' : 'var(--danger)'}}>
+                    {result.isCorrect ? '🎉 إجابة صحيحة!' : '❌ إجابة خاطئة'}
+                  </h4>
+                  <div style={{
+                    padding: '8px 16px',
+                    background: result.isCorrect ? 'var(--success)' : 'var(--danger)',
+                    color: 'white',
+                    borderRadius: '20px',
+                    fontSize: '14px',
+                    fontWeight: '700'
+                  }}>
+                    {result.pointsChange > 0 ? '+' : ''}{result.pointsChange} نقطة
+                  </div>
+                </div>
+                <p style={{marginBottom: '15px'}}>
+                  <strong>الإجابة الصحيحة:</strong> {result.correctAnswer}
+                </p>
+                <p style={{color: 'var(--muted)', fontSize: '14px'}}>
+                  <strong>التفسير:</strong> {result.explanation}
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div style={{
+          padding: '20px',
+          background: 'linear-gradient(135deg, rgba(139, 92, 246, 0.1), rgba(59, 130, 246, 0.1))',
+          borderRadius: '12px',
+          marginTop: '30px'
+        }}>
+          <h4 style={{marginBottom: '15px'}}>📊 إحصائيات التمارين</h4>
+          <div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '15px'}}>
+            {Object.entries(difficulties).map(([key, diff]) => (
+              <div key={key} style={{
+                padding: '15px',
+                background: 'var(--bg)',
+                borderRadius: '10px',
+                textAlign: 'center',
+                border: difficulty === key ? '2px solid var(--accent)' : '1px solid var(--border)'
+              }}>
+                <div style={{fontSize: '24px', fontWeight: '700', color: 'var(--accent)', marginBottom: '5px'}}>
+                  {diff.points}
+                </div>
+                <div style={{fontSize: '12px', color: 'var(--muted)'}}>نقاط {diff.name}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function BadgeSystem({ db, setDb, userKey, showToast }) {
+  const [qrCode, setQrCode] = useState('');
+  const [badgeHistory, setBadgeHistory] = useState([]);
+
+  useEffect(() => {
+    const userBadges = db.users[userKey]?.badges || [];
+    setBadgeHistory(userBadges);
+  }, [db.users, userKey]);
+
+  const activateBadge = () => {
+    if (!qrCode.trim()) {
+      showToast('الرجاء إدخال كود QR');
+      return;
+    }
+
+    const updatedDb = { ...db };
+    const user = updatedDb.users[userKey];
+    
+    user.badges = user.badges || [];
+    
+    // التحقق من كود QR
+    if (qrCode === 'ARCADIA_OPENING_2024') {
+      if (user.badges.some(b => b.type === 'opening' && b.active)) {
+        showToast('⚠️ لديك هذه الشارة مسبقاً');
+        return;
+      }
+
+      const openingBadge = {
+        id: Date.now(),
+        type: 'opening',
+        name: 'شارة الافتتاح الأولى 🎉',
+        description: 'أول 49 شخص قاموا بالتسجيل',
+        icon: '🎯',
+        acquiredAt: Date.now(),
+        active: true,
+        benefits: {
+          pointsMultiplier: 2,
+          duration: 10 * 24 * 60 * 60 * 1000, // 10 أيام
+          expiry: Date.now() + (10 * 24 * 60 * 60 * 1000)
+        }
+      };
+
+      user.badges.push(openingBadge);
+      user.pointsMultiplier = 2;
+      user.multiplierExpiry = Date.now() + (10 * 24 * 60 * 60 * 1000);
+
+      // إضافة إشعار
+      updatedDb.notifications.push({
+        id: Date.now(),
+        userId: userKey,
+        title: 'مبروك! 🎉',
+        message: 'حصلت على شارة الافتتاح الأولى، نقاطك مضاعفة لمدة 10 أيام!',
+        type: 'reward',
+        timestamp: Date.now(),
+        read: false
+      });
+
+      showToast('🎉 مبروك! حصلت على شارة الافتتاح، نقاطك مضاعفة لمدة 10 أيام');
+    } else if (qrCode === 'STREAK_MASTER_100') {
+      const streakBadge = {
+        id: Date.now(),
+        type: 'streak_master',
+        name: 'سيد الستريك 🔥',
+        description: 'حافظ على ستريك 100 يوم',
+        icon: '🔥',
+        acquiredAt: Date.now(),
+        active: true,
+        permanent: true
+      };
+
+      user.badges.push(streakBadge);
+      showToast('🔥 مبروك! حصلت على شارة سيد الستريك');
+    } else {
+      showToast('QR Code غير صالح');
+      return;
+    }
+
+    setDb(updatedDb);
+    writeDB(updatedDb);
+    setQrCode('');
+  };
+
+  const getActiveBadges = () => {
+    return badgeHistory.filter(badge => badge.active);
+  };
+
+  const getBadgeIcon = (type) => {
+    switch (type) {
+      case 'opening': return '🎯';
+      case 'streak_master': return '🔥';
+      case 'early_adopter': return '🚀';
+      case 'top_performer': return '⭐';
+      default: return '🏅';
+    }
+  };
+
+  return (
+    <div className="card">
+      <h2>🏅 نظام الشارات</h2>
+      
+      <div className="panel">
+        <div style={{
+          padding: '25px',
+          background: 'linear-gradient(135deg, #F59E0B, #D97706)',
+          color: 'white',
+          borderRadius: '12px',
+          textAlign: 'center',
+          marginBottom: '30px'
+        }}>
+          <div style={{fontSize: '48px', marginBottom: '15px'}}>🎉</div>
+          <h3 style={{marginBottom: '10px'}}>شارة الافتتاح الأولى</h3>
+          <p style={{marginBottom: '20px', fontSize: '14px'}}>
+            أول 49 شخص يقومون بتنشيط الشارة يحصلون على مضاعفة النقاط لمدة 10 أيام!
+          </p>
+          <div style={{
+            padding: '15px',
+            background: 'rgba(255,255,255,0.2)',
+            borderRadius: '8px',
+            fontFamily: 'monospace',
+            fontSize: '18px',
+            letterSpacing: '2px',
+            marginBottom: '20px'
+          }}>
+            ARCADIA_OPENING_2024
+          </div>
+        </div>
+
+        <div style={{marginBottom: '30px'}}>
+          <h4 style={{marginBottom: '15px'}}>تفعيل الشارة</h4>
+          <div style={{display: 'flex', gap: '10px'}}>
+            <input
+              className="form-control"
+              value={qrCode}
+              onChange={(e) => setQrCode(e.target.value.toUpperCase())}
+              placeholder="أدخل كود QR الخاص بالشارة"
+              style={{flex: 1, textAlign: 'center', letterSpacing: '3px'}}
+            />
+            <button 
+              className="btn primary"
+              onClick={activateBadge}
+              style={{minWidth: '150px'}}
+            >
+              تفعيل الشارة
+            </button>
+          </div>
+        </div>
+
+        <div style={{marginBottom: '30px'}}>
+          <h4 style={{marginBottom: '15px'}}>شاراتك النشطة ({getActiveBadges().length})</h4>
+          {getActiveBadges().length === 0 ? (
+            <div style={{textAlign: 'center', padding: '40px 20px', color: 'var(--muted)'}}>
+              <div style={{fontSize: '48px', marginBottom: '15px'}}>🏅</div>
+              <div>لا توجد شارات نشطة</div>
+              <div style={{fontSize: '12px', marginTop: '8px'}}>قم بتفعيل شارة لتبدأ الاستفادة</div>
+            </div>
+          ) : (
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))',
+              gap: '20px'
+            }}>
+              {getActiveBadges().map(badge => {
+                const isExpired = badge.benefits?.expiry && badge.benefits.expiry < Date.now();
+                
+                return (
+                  <div 
+                    key={badge.id}
+                    style={{
+                      padding: '25px',
+                      background: isExpired ? 'var(--bg)' : 'linear-gradient(135deg, rgba(245, 158, 11, 0.1), rgba(251, 191, 36, 0.1))',
+                      borderRadius: '12px',
+                      border: `2px solid ${isExpired ? 'var(--border)' : 'var(--warning)'}`,
+                      textAlign: 'center',
+                      position: 'relative'
+                    }}
+                  >
+                    {badge.permanent && (
+                      <div style={{
+                        position: 'absolute',
+                        top: '10px',
+                        left: '10px',
+                        background: 'var(--success)',
+                        color: 'white',
+                        padding: '3px 8px',
+                        borderRadius: '12px',
+                        fontSize: '10px',
+                        fontWeight: '700'
+                      }}>
+                        دائمة
+                      </div>
+                    )}
+                    
+                    <div style={{
+                      fontSize: '48px',
+                      marginBottom: '15px',
+                      animation: 'float 3s ease-in-out infinite'
+                    }}>
+                      {getBadgeIcon(badge.type)}
+                    </div>
+                    
+                    <h5 style={{marginBottom: '8px', fontSize: '16px'}}>{badge.name}</h5>
+                    <p style={{color: 'var(--muted)', fontSize: '13px', marginBottom: '15px'}}>
+                      {badge.description}
+                    </p>
+                    
+                    {badge.benefits && !isExpired && (
+                      <div style={{
+                        padding: '10px',
+                        background: 'rgba(245, 158, 11, 0.2)',
+                        borderRadius: '8px',
+                        fontSize: '12px',
+                        marginTop: '10px'
+                      }}>
+                        <div style={{fontWeight: '600', marginBottom: '5px'}}>المزايا:</div>
+                        <div>نقاط مضاعفة ×{badge.benefits.pointsMultiplier}</div>
+                        <div style={{fontSize: '11px', color: 'var(--muted)', marginTop: '5px'}}>
+                          تنتهي في: {new Date(badge.benefits.expiry).toLocaleDateString('ar-EG')}
+                        </div>
+                      </div>
+                    )}
+                    
+                    {isExpired && badge.benefits && (
+                      <div style={{
+                        padding: '8px',
+                        background: 'var(--danger)',
+                        color: 'white',
+                        borderRadius: '8px',
+                        fontSize: '11px',
+                        marginTop: '10px'
+                      }}>
+                        ⚠️ منتهية
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div style={{
+          padding: '20px',
+          background: 'rgba(59, 130, 246, 0.1)',
+          borderRadius: '12px',
+          border: '1px solid var(--accent)'
+        }}>
+          <h5 style={{marginBottom: '10px', color: 'var(--accent)'}}>كيفية الحصول على الشارات؟</h5>
+          <div style={{color: 'var(--muted)', fontSize: '13px', lineHeight: '1.6'}}>
+            1. <strong>شارة الافتتاح:</strong> أول 49 شخص يقومون بالتسجيل<br/>
+            2. <strong>سيد الستريك:</strong> حافظ على ستريك 100 يوم متتالي<br/>
+            3. <strong>المبكر:</strong> التسجيل في أول أسبوعين من الإطلاق<br/>
+            4. <strong>الأداء المتميز:</strong> الوصول إلى 1000 نقطة<br/>
+            5. <strong>المساهم:</strong> إرسال 10 أفكار مفيدة للمطورين
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DeveloperPanel({ db, setDb, userKey, showToast }) {
+  const [activeTab, setActiveTab] = useState('users');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [selectedUser, setSelectedUser] = useState(null);
+  const [banReason, setBanReason] = useState('');
+  const [banDuration, setBanDuration] = useState('1');
+  const [newFeature, setNewFeature] = useState('');
+  const [featureCategory, setFeatureCategory] = useState('enhancement');
+
+  const developers = db.developers || [];
+  const isFullDeveloper = developers.some(d => d.userId === userKey && d.level === 'full');
+  const userWishes = db.userWishes || [];
+
+  const banUser = (userId, reason, duration) => {
+    const updatedDb = { ...db };
+    const user = updatedDb.users[userId];
+    
+    if (!user) {
+      showToast('المستخدم غير موجود');
+      return;
+    }
+
+    user.ban = {
+      active: true,
+      reason: reason,
+      startTime: Date.now(),
+      duration: parseInt(duration) * 24 * 60 * 60 * 1000, // أيام إلى ملي ثانية
+      endTime: Date.now() + (parseInt(duration) * 24 * 60 * 60 * 1000),
+      bannedBy: userKey
+    };
+
+    // إضافة إشعار للمستخدم
+    updatedDb.notifications.push({
+      id: Date.now(),
+      userId: userId,
+      title: '⚠️ تم حظر حسابك',
+      message: `سبب الحظر: ${reason}. المدة: ${duration} يوم`,
+      type: 'warning',
+      timestamp: Date.now(),
+      read: false
+    });
+
+    setDb(updatedDb);
+    writeDB(updatedDb);
+    showToast(`تم حظر ${userId} لمدة ${duration} يوم`);
+  };
+
+  const unbanUser = (userId) => {
+    const updatedDb = { ...db };
+    const user = updatedDb.users[userId];
+    
+    if (user && user.ban) {
+      user.ban.active = false;
+      user.ban.endTime = Date.now();
+      
+      // إضافة إشعار للمستخدم
+      updatedDb.notifications.push({
+        id: Date.now(),
+        userId: userId,
+        title: '✅ تم إلغاء حظر حسابك',
+        message: 'يمكنك الآن استخدام حسابك بشكل طبيعي',
+        type: 'reward',
+        timestamp: Date.now(),
+        read: false
+      });
+
+      setDb(updatedDb);
+      writeDB(updatedDb);
+      showToast(`تم إلغاء حظر ${userId}`);
+    }
+  };
+
+  const addFeature = () => {
+    if (!newFeature.trim()) {
+      showToast('الرجاء إدخال وصف الميزة');
+      return;
+    }
+
+    const updatedDb = { ...db };
+    updatedDb.developerFeatures = updatedDb.developerFeatures || [];
+    
+    updatedDb.developerFeatures.push({
+      id: Date.now(),
+      description: newFeature.trim(),
+      category: featureCategory,
+      addedBy: userKey,
+      status: 'pending',
+      timestamp: Date.now()
+    });
+
+    setDb(updatedDb);
+    writeDB(updatedDb);
+    setNewFeature('');
+    showToast('تم إضافة الميزة بنجاح');
+  };
+
+  const updateUserWishStatus = (wishId, status) => {
+    const updatedDb = { ...db };
+    const wishIndex = updatedDb.userWishes.findIndex(w => w.id === wishId);
+    
+    if (wishIndex !== -1) {
+      updatedDb.userWishes[wishIndex].status = status;
+      updatedDb.userWishes[wishIndex].reviewedBy = userKey;
+      updatedDb.userWishes[wishIndex].reviewedAt = Date.now();
+
+      // إضافة إشعار لصاحب الفكرة
+      const wish = updatedDb.userWishes[wishId];
+      if (wish) {
+        updatedDb.notifications.push({
+          id: Date.now(),
+          userId: wish.userId,
+          title: status === 'approved' ? '🎉 تم قبول فكرتك' : '⚠️ تم رفض فكرتك',
+          message: `فكرتك: "${wish.description.substring(0, 50)}..." ${status === 'approved' ? 'تم قبولها' : 'تم رفضها'}`,
+          type: status === 'approved' ? 'reward' : 'warning',
+          timestamp: Date.now(),
+          read: false
+        });
+      }
+
+      setDb(updatedDb);
+      writeDB(updatedDb);
+      showToast(`تم ${status === 'approved' ? 'قبول' : 'رفض'} الفكرة`);
+    }
+  };
+
+  return (
+    <div className="card">
+      <h2>👨‍💻 لوحة المطورين</h2>
+      
+      <div className="panel" style={{marginBottom: '20px'}}>
+        <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
+          <div>
+            <h4 style={{margin: '0'}}>صلاحياتك</h4>
+            <div style={{color: 'var(--muted)', fontSize: '13px'}}>
+              {isFullDeveloper ? 'مطور كامل' : 'مطور غير مؤهل'} • {developers.length} مطور في النظام
+            </div>
+          </div>
+          {!isFullDeveloper && (
+            <button 
+              className="btn warning"
+              onClick={() => showToast('أنت مطور غير مؤهل، صلاحياتك محدودة')}
+            >
+              صلاحيات محدودة
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div style={{display: 'flex', gap: '20px', marginBottom: '30px', flexWrap: 'wrap'}}>
+        <button 
+          className={`filter-btn ${activeTab === 'users' ? 'active' : ''}`}
+          onClick={() => setActiveTab('users')}
+          style={{padding: '12px 24px'}}
+        >
+          👥 إدارة المستخدمين
+        </button>
+        <button 
+          className={`filter-btn ${activeTab === 'wishes' ? 'active' : ''}`}
+          onClick={() => setActiveTab('wishes')}
+          style={{padding: '12px 24px'}}
+        >
+          💡 أفكار المستخدمين
+        </button>
+        <button 
+          className={`filter-btn ${activeTab === 'features' ? 'active' : ''}`}
+          onClick={() => setActiveTab('features')}
+          style={{padding: '12px 24px'}}
+        >
+          ⚙️ إضافة ميزات
+        </button>
+        <button 
+          className={`filter-btn ${activeTab === 'stats' ? 'active' : ''}`}
+          onClick={() => setActiveTab('stats')}
+          style={{padding: '12px 24px'}}
+        >
+          📊 إحصائيات النظام
+        </button>
+      </div>
+
+      {activeTab === 'users' && (
+        <div>
+          <div style={{display: 'flex', gap: '15px', marginBottom: '20px'}}>
+            <input
+              className="form-control"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="ابحث عن مستخدم..."
+              style={{flex: 1}}
+            />
+            <button className="btn primary" onClick={() => {
+              const user = Object.values(db.users).find(u => 
+                u.name.includes(searchTerm) || 
+                u.email?.includes(searchTerm) ||
+                u.profile?.nickname?.includes(searchTerm)
+              );
+              setSelectedUser(user?.name || null);
+            }}>
+              بحث
+            </button>
+          </div>
+
+          <div style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
+            gap: '20px'
+          }}>
+            {Object.values(db.users)
+              .filter(user => user.name !== userKey)
+              .map(user => (
+                <div 
+                  key={user.name}
+                  style={{
+                    padding: '20px',
+                    background: user.ban?.active ? 'rgba(239, 68, 68, 0.1)' : 'var(--bg)',
+                    borderRadius: '12px',
+                    border: `2px solid ${user.ban?.active ? 'var(--danger)' : 'var(--border)'}`,
+                    position: 'relative'
+                  }}
+                >
+                  {user.ban?.active && (
+                    <div style={{
+                      position: 'absolute',
+                      top: '10px',
+                      right: '10px',
+                      background: 'var(--danger)',
+                      color: 'white',
+                      padding: '4px 12px',
+                      borderRadius: '12px',
+                      fontSize: '10px',
+                      fontWeight: '700'
+                    }}>
+                      محظور
+                    </div>
+                  )}
+                  
+                  <div style={{display: 'flex', alignItems: 'center', gap: '15px', marginBottom: '15px'}}>
+                    <img 
+                      src={user.profile?.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(user.name)}&size=64`}
+                      alt="Profile"
+                      style={{
+                        width: '60px',
+                        height: '60px',
+                        borderRadius: '50%',
+                        objectFit: 'cover'
+                      }}
+                    />
+                    <div style={{flex: 1}}>
+                      <div style={{fontWeight: '700', fontSize: '16px'}}>
+                        {user.profile?.nickname || user.name}
+                      </div>
+                      <div style={{color: 'var(--muted)', fontSize: '12px'}}>
+                        @{user.name} • {user.userType === 'student' ? 'طالب' : 'ولي أمر'}
+                      </div>
+                      <div style={{color: 'var(--muted)', fontSize: '11px', marginTop: '5px'}}>
+                        {user.points || 0} نقطة • {user.streak || 0} يوم ستريك
+                      </div>
+                    </div>
+                  </div>
+
+                  {user.ban?.active ? (
+                    <div style={{marginBottom: '15px'}}>
+                      <div style={{color: 'var(--danger)', fontSize: '12px', fontWeight: '600', marginBottom: '5px'}}>
+                        سبب الحظر: {user.ban.reason}
+                      </div>
+                      <div style={{color: 'var(--muted)', fontSize: '11px'}}>
+                        ينتهي في: {new Date(user.ban.endTime).toLocaleString('ar-EG')}
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{marginBottom: '15px'}}>
+                      <input
+                        className="form-control"
+                        value={banReason}
+                        onChange={(e) => setBanReason(e.target.value)}
+                        placeholder="سبب الحظر"
+                        style={{marginBottom: '10px', fontSize: '12px'}}
+                      />
+                      <select
+                        className="form-control"
+                        value={banDuration}
+                        onChange={(e) => setBanDuration(e.target.value)}
+                        style={{fontSize: '12px'}}
+                      >
+                        <option value="1">1 يوم</option>
+                        <option value="3">3 أيام</option>
+                        <option value="7">7 أيام</option>
+                        <option value="30">30 يوم</option>
+                        <option value="365">للأبد</option>
+                      </select>
+                    </div>
+                  )}
+
+                  <div style={{display: 'flex', gap: '10px'}}>
+                    {user.ban?.active ? (
+                      <button 
+                        className="btn success"
+                        onClick={() => unbanUser(user.name)}
+                        style={{flex: 1, padding: '8px', fontSize: '12px'}}
+                      >
+                        إلغاء الحظر
+                      </button>
+                    ) : (
+                      <button 
+                        className="btn danger"
+                        onClick={() => banUser(user.name, banReason, banDuration)}
+                        disabled={!banReason.trim()}
+                        style={{flex: 1, padding: '8px', fontSize: '12px'}}
+                      >
+                        حظر المستخدم
+                      </button>
+                    )}
+                    <button 
+                      className="btn info"
+                      onClick={() => {
+                        // تعديل بيانات المستخدم
+                        const newNickname = prompt('الاسم الجديد:', user.profile?.nickname || user.name);
+                        if (newNickname) {
+                          const updatedDb = { ...db };
+                          updatedDb.users[user.name].profile = updatedDb.users[user.name].profile || {};
+                          updatedDb.users[user.name].profile.nickname = newNickname;
+                          setDb(updatedDb);
+                          writeDB(updatedDb);
+                          showToast('تم تحديث الاسم');
+                        }
+                      }}
+                      style={{flex: 1, padding: '8px', fontSize: '12px'}}
+                    >
+                      تعديل
+                    </button>
+                  </div>
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'wishes' && (
+        <div>
+          <div style={{marginBottom: '25px'}}>
+            <h4 style={{marginBottom: '15px'}}>أفكار المستخدمين ({userWishes.length})</h4>
+            
+            {userWishes.length === 0 ? (
+              <div style={{padding: '40px 20px', textAlign: 'center', color: 'var(--muted)'}}>
+                <div style={{fontSize: '48px', marginBottom: '15px'}}>💡</div>
+                <div>لا توجد أفكار بعد</div>
+              </div>
+            ) : (
+              userWishes.map(wish => {
+                const user = db.users[wish.userId];
+                return (
+                  <div 
+                    key={wish.id}
+                    style={{
+                      padding: '20px',
+                      background: 'var(--bg)',
+                      borderRadius: '12px',
+                      border: `2px solid ${
+                        wish.status === 'approved' ? 'var(--success)' : 
+                        wish.status === 'rejected' ? 'var(--danger)' : 
+                        'var(--border)'
+                      }`,
+                      marginBottom: '15px'
+                    }}
+                  >
+                    <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '15px'}}>
+                      <div style={{flex: 1}}>
+                        <div style={{fontWeight: '700', fontSize: '15px', marginBottom: '10px'}}>
+                          {wish.description}
+                        </div>
+                        <div style={{color: 'var(--muted)', fontSize: '12px'}}>
+                          <strong>الفئة:</strong> {wish.category} • 
+                          <strong> التاريخ:</strong> {new Date(wish.timestamp).toLocaleDateString('ar-EG')}
+                        </div>
+                        {user && (
+                          <div style={{color: 'var(--muted)', fontSize: '11px', marginTop: '5px'}}>
+                            من: {user.profile?.nickname || wish.userId}
+                          </div>
+                        )}
+                      </div>
+                      <div style={{
+                        padding: '6px 12px',
+                        background: wish.status === 'approved' ? 'var(--success)' : 
+                                  wish.status === 'rejected' ? 'var(--danger)' : 
+                                  'var(--warning)',
+                        color: 'white',
+                        borderRadius: '20px',
+                        fontSize: '11px',
+                        fontWeight: '700'
+                      }}>
+                        {wish.status === 'pending' ? 'قيد المراجعة' : 
+                         wish.status === 'approved' ? 'مقبولة' : 'مرفوضة'}
+                      </div>
+                    </div>
+
+                    {wish.status === 'pending' && (
+                      <div style={{display: 'flex', gap: '10px'}}>
+                        <button 
+                          className="btn success"
+                          onClick={() => updateUserWishStatus(wish.id, 'approved')}
+                          style={{flex: 1, padding: '8px', fontSize: '12px'}}
+                        >
+                          ✓ قبول الفكرة
+                        </button>
+                        <button 
+                          className="btn danger"
+                          onClick={() => updateUserWishStatus(wish.id, 'rejected')}
+                          style={{flex: 1, padding: '8px', fontSize: '12px'}}
+                        >
+                          ✗ رفض الفكرة
+                        </button>
+                      </div>
+                    )}
+
+                    {wish.reviewedBy && (
+                      <div style={{
+                        marginTop: '15px',
+                        padding: '10px',
+                        background: 'rgba(0,0,0,0.05)',
+                        borderRadius: '8px',
+                        fontSize: '11px',
+                        color: 'var(--muted)'
+                      }}>
+                        <strong>تمت المراجعة بواسطة:</strong> {db.users[wish.reviewedBy]?.profile?.nickname || wish.reviewedBy} • 
+                        {new Date(wish.reviewedAt).toLocaleDateString('ar-EG')}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'features' && isFullDeveloper && (
+        <div>
+          <div style={{marginBottom: '25px'}}>
+            <h4 style={{marginBottom: '15px'}}>إضافة ميزة جديدة</h4>
+            <div style={{marginBottom: '15px'}}>
+              <select
+                className="form-control"
+                value={featureCategory}
+                onChange={(e) => setFeatureCategory(e.target.value)}
+                style={{marginBottom: '15px'}}
+              >
+                <option value="enhancement">تحسين</option>
+                <option value="new_feature">ميزة جديدة</option>
+                <option value="bug_fix">إصلاح خطأ</option>
+                <option value="ui_improvement">تحسين واجهة</option>
+                <option value="security">أمان</option>
+              </select>
+              <textarea
+                className="form-control"
+                value={newFeature}
+                onChange={(e) => setNewFeature(e.target.value)}
+                placeholder="صف الميزة الجديدة بالتفصيل..."
+                rows="4"
+                style={{marginBottom: '15px'}}
+              />
+              <button 
+                className="btn primary"
+                onClick={addFeature}
+                disabled={!newFeature.trim()}
+                style={{width: '100%'}}
+              >
+                إضافة الميزة
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <h4 style={{marginBottom: '15px'}}>الميزات المضافة</h4>
+            {(db.developerFeatures || []).length === 0 ? (
+              <div style={{padding: '20px', textAlign: 'center', color: 'var(--muted)'}}>
+                لا توجد ميزات مضافة بعد
+              </div>
+            ) : (
+              (db.developerFeatures || []).slice().reverse().map(feature => (
+                <div 
+                  key={feature.id}
+                  style={{
+                    padding: '15px',
+                    background: 'var(--bg)',
+                    borderRadius: '10px',
+                    marginBottom: '10px',
+                    borderLeft: `4px solid ${
+                      feature.category === 'enhancement' ? 'var(--success)' :
+                      feature.category === 'new_feature' ? 'var(--accent)' :
+                      feature.category === 'bug_fix' ? 'var(--danger)' :
+                      feature.category === 'ui_improvement' ? 'var(--warning)' : 'var(--muted)'
+                    }`
+                  }}
+                >
+                  <div style={{fontWeight: '600', marginBottom: '5px'}}>{feature.description}</div>
+                  <div style={{color: 'var(--muted)', fontSize: '11px'}}>
+                    {feature.category} • أضيف بواسطة {db.users[feature.addedBy]?.profile?.nickname || feature.addedBy} • 
+                    {new Date(feature.timestamp).toLocaleDateString('ar-EG')}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'stats' && (
+        <div>
+          <div style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+            gap: '20px',
+            marginBottom: '30px'
+          }}>
+            <div style={{
+              padding: '20px',
+              background: 'var(--bg)',
+              borderRadius: '12px',
+              textAlign: 'center',
+              border: '1px solid var(--border)'
+            }}>
+              <div style={{fontSize: '32px', fontWeight: '700', color: 'var(--accent)', marginBottom: '10px'}}>
+                {Object.keys(db.users).length}
+              </div>
+              <div style={{color: 'var(--muted)', fontSize: '13px'}}>إجمالي المستخدمين</div>
+            </div>
+            
+            <div style={{
+              padding: '20px',
+              background: 'var(--bg)',
+              borderRadius: '12px',
+              textAlign: 'center',
+              border: '1px solid var(--border)'
+            }}>
+              <div style={{fontSize: '32px', fontWeight: '700', color: 'var(--success)', marginBottom: '10px'}}>
+                {Object.values(db.users).filter(u => u.userType === 'student').length}
+              </div>
+              <div style={{color: 'var(--muted)', fontSize: '13px'}}>طلاب</div>
+            </div>
+            
+            <div style={{
+              padding: '20px',
+              background: 'var(--bg)',
+              borderRadius: '12px',
+              textAlign: 'center',
+              border: '1px solid var(--border)'
+            }}>
+              <div style={{fontSize: '32px', fontWeight: '700', color: 'var(--warning)', marginBottom: '10px'}}>
+                {Object.values(db.users).filter(u => u.userType === 'parent').length}
+              </div>
+              <div style={{color: 'var(--muted)', fontSize: '13px'}}>أولياء أمور</div>
+            </div>
+            
+            <div style={{
+              padding: '20px',
+              background: 'var(--bg)',
+              borderRadius: '12px',
+              textAlign: 'center',
+              border: '1px solid var(--border)'
+            }}>
+              <div style={{fontSize: '32px', fontWeight: '700', color: 'var(--danger)', marginBottom: '10px'}}>
+                {Object.values(db.users).filter(u => u.ban?.active).length}
+              </div>
+              <div style={{color: 'var(--muted)', fontSize: '13px'}}>حسابات محظورة</div>
+            </div>
+          </div>
+
+          <div style={{
+            padding: '25px',
+            background: 'linear-gradient(135deg, rgba(59, 130, 246, 0.1), rgba(139, 92, 246, 0.1))',
+            borderRadius: '12px'
+          }}>
+            <h4 style={{marginBottom: '15px'}}>معلومات النظام</h4>
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: '15px',
+              fontSize: '13px'
+            }}>
+              <div>
+                <div style={{color: 'var(--muted)', marginBottom: '5px'}}>الإصدار</div>
+                <div style={{fontWeight: '600'}}>{db.appSettings?.version || '1.2'}</div>
+              </div>
+              <div>
+                <div style={{color: 'var(--muted)', marginBottom: '5px'}}>المطورين النشطين</div>
+                <div style={{fontWeight: '600'}}>{developers.length}</div>
+              </div>
+              <div>
+                <div style={{color: 'var(--muted)', marginBottom: '5px'}}>مجموع النقاط</div>
+                <div style={{fontWeight: '600'}}>
+                  {Object.values(db.users).reduce((sum, user) => sum + (user.points || 0), 0)} نقطة
+                </div>
+              </div>
+              <div>
+                <div style={{color: 'var(--muted)', marginBottom: '5px'}}>المهام المكتملة</div>
+                <div style={{fontWeight: '600'}}>
+                  {Object.values(db.users).reduce((sum, user) => 
+                    sum + ((user.tasks || []).filter(t => t.completed).length), 0)} مهمة
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function UserWishes({ db, setDb, userKey, showToast }) {
+  const [wishText, setWishText] = useState('');
+  const [category, setCategory] = useState('feature');
+  const [myWishes, setMyWishes] = useState([]);
+
+  useEffect(() => {
+    const wishes = db.userWishes?.filter(wish => wish.userId === userKey) || [];
+    setMyWishes(wishes.reverse());
+  }, [db.userWishes, userKey]);
+
+  const submitWish = () => {
+    if (!wishText.trim()) {
+      showToast('الرجاء كتابة فكرتك');
+      return;
+    }
+
+    if (wishText.length < 10) {
+      showToast('الرجاء كتابة وصف مفصل أكثر');
+      return;
+    }
+
+    const newWish = {
+      id: Date.now(),
+      userId: userKey,
+      description: wishText.trim(),
+      category: category,
+      status: 'pending',
+      timestamp: Date.now()
+    };
+
+    const updatedDb = { ...db };
+    updatedDb.userWishes = updatedDb.userWishes || [];
+    updatedDb.userWishes.push(newWish);
+
+    // إضافة إشعار للمطورين
+    updatedDb.notifications.push({
+      id: Date.now(),
+      userId: 'developers',
+      title: '💡 فكرة جديدة من مستخدم',
+      message: `فكرة جديدة في قسم ${category}: ${wishText.substring(0, 50)}...`,
+      type: 'message',
+      timestamp: Date.now(),
+      read: false
+    });
+
+    setDb(updatedDb);
+    writeDB(updatedDb);
+    setWishText('');
+    showToast('تم إرسال فكرتك للمراجعة، شكراً لك! 💡');
+  };
+
+  return (
+    <div className="card">
+      <h2>💡 ما أريده</h2>
+      
+      <div className="panel">
+        <div style={{
+          padding: '20px',
+          background: 'linear-gradient(135deg, rgba(59, 130, 246, 0.1), rgba(139, 92, 246, 0.1))',
+          borderRadius: '12px',
+          marginBottom: '30px'
+        }}>
+          <h4 style={{marginBottom: '10px'}}>شاركنا أفكارك! 💭</h4>
+          <p style={{color: 'var(--muted)', fontSize: '13px', lineHeight: '1.6'}}>
+            أفكارك تساعدنا على تحسين ArcadiaPoints. كل فكرة تمر بمراجعة من فريق المطورين، 
+            وقد تحصل على مكافأة إذا تم تطبيق فكرتك!
+          </p>
+        </div>
+
+        <div style={{marginBottom: '30px'}}>
+          <div style={{marginBottom: '15px'}}>
+            <label style={{display: 'block', marginBottom: '8px', fontWeight: '500'}}>فئة الفكرة</label>
+            <select
+              className="form-control"
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              style={{marginBottom: '15px'}}
+            >
+              <option value="feature">ميزة جديدة</option>
+              <option value="improvement">تحسين</option>
+              <option value="bug">إبلاغ عن خطأ</option>
+              <option value="design">تصميم</option>
+              <option value="other">أخرى</option>
+            </select>
+          </div>
+
+          <div style={{marginBottom: '20px'}}>
+            <label style={{display: 'block', marginBottom: '8px', fontWeight: '500'}}>وصف الفكرة</label>
+            <textarea
+              className="form-control"
+              value={wishText}
+              onChange={(e) => setWishText(e.target.value)}
+              placeholder="اكتب فكرتك بالتفصيل... ماذا تريد إضافته أو تحسينه في التطبيق؟"
+              rows="5"
+              style={{marginBottom: '15px'}}
+            />
+            <div style={{color: 'var(--muted)', fontSize: '11px', textAlign: 'left'}}>
+              {wishText.length}/500 حرف
+            </div>
+          </div>
+
+          <button 
+            className="btn primary"
+            onClick={submitWish}
+            disabled={!wishText.trim() || wishText.length < 10}
+            style={{width: '100%', padding: '15px'}}
+          >
+            إرسال الفكرة للمراجعة 💡
+          </button>
+        </div>
+
+        <div>
+          <h4 style={{marginBottom: '20px'}}>أفكارك السابقة ({myWishes.length})</h4>
+          
+          {myWishes.length === 0 ? (
+            <div style={{padding: '40px 20px', textAlign: 'center', color: 'var(--muted)'}}>
+              <div style={{fontSize: '48px', marginBottom: '15px'}}>💭</div>
+              <div>لم ترسل أي أفكار بعد</div>
+              <div style={{fontSize: '12px', marginTop: '8px'}}>شاركنا بأول فكرة لديك!</div>
+            </div>
+          ) : (
+            myWishes.map(wish => (
+              <div 
+                key={wish.id}
+                style={{
+                  padding: '20px',
+                  background: 'var(--bg)',
+                  borderRadius: '12px',
+                  marginBottom: '15px',
+                  borderLeft: `4px solid ${
+                    wish.status === 'approved' ? 'var(--success)' : 
+                    wish.status === 'rejected' ? 'var(--danger)' : 
+                    'var(--warning)'
+                  }`
+                }}
+              >
+                <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '15px'}}>
+                  <div style={{flex: 1}}>
+                    <div style={{fontWeight: '600', fontSize: '15px', marginBottom: '10px'}}>
+                      {wish.description}
+                    </div>
+                    <div style={{color: 'var(--muted)', fontSize: '12px'}}>
+                      <strong>الفئة:</strong> {wish.category} • 
+                      <strong> التاريخ:</strong> {new Date(wish.timestamp).toLocaleDateString('ar-EG')}
+                    </div>
+                  </div>
+                  <div style={{
+                    padding: '6px 12px',
+                    background: wish.status === 'approved' ? 'var(--success)' : 
+                              wish.status === 'rejected' ? 'var(--danger)' : 
+                              'var(--warning)',
+                    color: 'white',
+                    borderRadius: '20px',
+                    fontSize: '11px',
+                    fontWeight: '700',
+                    minWidth: '80px',
+                    textAlign: 'center'
+                  }}>
+                    {wish.status === 'pending' ? 'قيد المراجعة' : 
+                     wish.status === 'approved' ? 'مقبولة' : 'مرفوضة'}
+                  </div>
+                </div>
+
+                {wish.reviewedBy && (
+                  <div style={{
+                    padding: '10px',
+                    background: 'rgba(0,0,0,0.05)',
+                    borderRadius: '8px',
+                    fontSize: '11px',
+                    color: 'var(--muted)'
+                  }}>
+                    <strong>تمت المراجعة بواسطة:</strong> {db.users[wish.reviewedBy]?.profile?.nickname || wish.reviewedBy} • 
+                    {new Date(wish.reviewedAt).toLocaleDateString('ar-EG')}
+                  </div>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function EnhancedStoreManager({ storeCategory, setStoreCategory, userKey, db, setDb, showToast }) {
+  const [items, setItems] = useState([]);
+  const [userPoints, setUserPoints] = useState(0);
+  const [userFriendPoints, setUserFriendPoints] = useState(0);
+  const [userSlots, setUserSlots] = useState(5);
+  const [userEmojis, setUserEmojis] = useState([]);
+
+  useEffect(() => {
+    if (db.users[userKey]) {
+      setUserPoints(db.users[userKey].points || 0);
+      setUserFriendPoints(db.users[userKey].friendPoints || 0);
+      setUserSlots(db.users[userKey].chatSlots || 5);
+      setUserEmojis(db.users[userKey].purchasedEmojis || []);
+    }
+
+    const storeItems = {
+      'مكالمات': [
+        { id: 1, name: '10 دقائق اتصال', price: 50, icon: '📞', description: 'اتصال لمدة 10 دقائق', type: 'call' },
+        { id: 2, name: '30 دقيقة اتصال', price: 100, icon: '📱', description: 'اتصال لمدة 30 دقيقة', type: 'call' },
+        { id: 3, name: 'ساعة اتصال', price: 150, icon: '⏰', description: 'اتصال لمدة ساعة كاملة', type: 'call' },
+        { id: 4, name: 'باقة اتصال أسبوعية', price: 300, icon: '📅', description: 'اتصال غير محدود لمدة أسبوع', type: 'call' }
+      ],
+      'العاب': [
+        { id: 5, name: 'ساعة لعب', price: 75, icon: '🎮', description: 'ساعة لعب إضافية', type: 'game' },
+        { id: 6, name: 'باقة ألعاب يومية', price: 200, icon: '🎲', description: 'لعب غير محدود ليوم كامل', type: 'game' },
+        { id: 7, name: 'لعبة جديدة', price: 500, icon: '🎯', description: 'شراء لعبة جديدة من اختيارك', type: 'game' },
+        { id: 8, name: 'مشاركة في البطولة', price: 800, icon: '🏆', description: 'مشاركة في بطولة الألعاب', type: 'game' }
+      ],
+      'مكافآت': [
+        { id: 9, name: 'وجبة سريعة', price: 150, icon: '🍔', description: 'وجبة من مطعم مفضل', type: 'reward' },
+        { id: 10, name: 'فيلم سينما', price: 250, icon: '🎬', description: 'تذكرة فيلم مع الفشار', type: 'reward' },
+        { id: 11, name: 'كتاب جديد', price: 300, icon: '📚', description: 'كتاب من اختيارك', type: 'reward' },
+        { id: 12, name: 'رحلة ترفيهية', price: 1000, icon: '✈️', description: 'تخطيط رحلة ترفيهية', type: 'reward' }
+      ],
+      'خاصة': [
+        { id: 13, name: 'إفطار مع المدرس', price: 400, icon: '☕', description: 'إفطار خاص مع المدرس', type: 'special' },
+        { id: 14, name: 'يوم إجازة', price: 600, icon: '🏖️', description: 'يوم إجازة إضافي', type: 'special' },
+        { id: 15, name: 'رحلة مدرسية', price: 800, icon: '🚌', description: 'رحلة مدرسية مجانية', type: 'special' },
+        { id: 16, name: 'هدية تذكارية', price: 1200, icon: '🎁', description: 'هدية تذكارية مميزة', type: 'special' }
+      ],
+      'دردشة': [
+        { id: 17, name: 'نقاط صديق', price: 120, icon: '💬', description: '120 نقطة صديق للدردشة', type: 'chat', gives: 'friendPoints', amount: 120 },
+        { id: 18, name: 'إيموجي مبتسم', price: 50, icon: '😀', description: 'إيموجي مبتسم خاص للدردشة', type: 'chat', gives: 'emoji', emoji: '😀' },
+        { id: 19, name: 'إيموجي ضحك', price: 50, icon: '😂', description: 'إيموجي ضحك خاص للدردشة', type: 'chat', gives: 'emoji', emoji: '😂' },
+        { id: 20, name: 'إيموجي قلب', price: 50, icon: '❤️', description: 'إيموجي قلب خاص للدردشة', type: 'chat', gives: 'emoji', emoji: '❤️' },
+        { id: 21, name: 'إيموجي نجمة', price: 50, icon: '⭐', description: 'إيموجي نجمة خاص للدردشة', type: 'chat', gives: 'emoji', emoji: '⭐' },
+        { id: 22, name: 'سلوط إضافي', price: 80, icon: '🎮', description: 'سلوط إضافي للدردشة (الحد الأقصى 5)', type: 'chat', gives: 'slot', amount: 1 }
+      ]
+    };
+
+    setItems(storeItems[storeCategory] || []);
+  }, [storeCategory, db, userKey]);
+
+  const purchaseItem = (item) => {
+    // التحقق من الحد الأقصى للسلوتس
+    if (item.gives === 'slot' && userSlots >= 5) {
+      showToast("لا يمكنك شراء أكثر من 5 سلوتس");
+      return;
+    }
+
+    // التحقق من وجود الإيموجي مسبقاً
+    if (item.gives === 'emoji' && userEmojis.includes(item.emoji)) {
+      showToast("لديك هذا الإيموجي مسبقاً");
+      return;
+    }
+
+    if (userPoints < item.price) {
+      showToast("نقاطك غير كافية لشراء هذا العنصر");
+      return;
+    }
+
+    if (!confirm(`هل تريد شراء ${item.name} مقابل ${item.price} نقطة؟`)) {
+      return;
+    }
+
+    const updatedDb = { ...db };
+    const user = updatedDb.users[userKey];
+    
+    // خصم النقاط
+    user.points = userPoints - item.price;
+    
+    // تطبيق المكافأة
+    if (item.gives === 'friendPoints') {
+      user.friendPoints = (user.friendPoints || 0) + item.amount;
+      setUserFriendPoints(user.friendPoints);
+    } else if (item.gives === 'emoji') {
+      user.purchasedEmojis = user.purchasedEmojis || [];
+      user.purchasedEmojis.push(item.emoji);
+      setUserEmojis([...userEmojis, item.emoji]);
+    } else if (item.gives === 'slot') {
+      user.chatSlots = Math.min((user.chatSlots || 5) + item.amount, 5);
+      setUserSlots(user.chatSlots);
+    }
+
+    // إضافة العنصر للمشتريات
+    user.purchases = user.purchases || [];
+    user.purchases.push({
+      ...item,
+      purchasedAt: Date.now(),
+      status: 'active'
+    });
+
+    // إضافة إشعار
+    updatedDb.notifications.push({
+      id: Date.now(),
+      userId: userKey,
+      title: 'تمت عملية الشراء بنجاح! 🎉',
+      message: `لقد اشتريت ${item.name} مقابل ${item.price} نقطة`,
+      type: 'reward',
+      timestamp: Date.now(),
+      read: false
+    });
+
+    setDb(updatedDb);
+    writeDB(updatedDb);
+    setUserPoints(user.points);
+    showToast(`تم شراء ${item.name} بنجاح!`);
+  };
+
+  const categories = ['مكالمات', 'العاب', 'مكافآت', 'خاصة', 'دردشة'];
+
+  return (
+    <div className="card">
+      <h2>🏪 متجر النقاط المحسّن</h2>
+      
+      <div className="panel">
+        <div style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+          gap: '15px',
+          marginBottom: '25px'
+        }}>
+          <div style={{
+            background: 'linear-gradient(135deg, var(--accent), var(--secondary))',
+            color: 'white',
+            padding: '25px',
+            borderRadius: '12px',
+            textAlign: 'center'
+          }}>
+            <div style={{fontSize: '14px', marginBottom: '10px'}}>النقاط العادية</div>
+            <div style={{fontSize: '48px', fontWeight: '800', marginBottom: '10px'}}>
+              {userPoints}
+            </div>
+            <div style={{fontSize: '14px'}}>نقطة</div>
+          </div>
+          
+          <div style={{
+            background: 'linear-gradient(135deg, #8B5CF6, #7C3AED)',
+            color: 'white',
+            padding: '25px',
+            borderRadius: '12px',
+            textAlign: 'center'
+          }}>
+            <div style={{fontSize: '14px', marginBottom: '10px'}}>نقاط الصديق</div>
+            <div style={{fontSize: '48px', fontWeight: '800', marginBottom: '10px'}}>
+              {userFriendPoints}
+            </div>
+            <div style={{fontSize: '14px'}}>لللدردشة</div>
+          </div>
+          
+          <div style={{
+            background: 'linear-gradient(135deg, #10B981, #059669)',
+            color: 'white',
+            padding: '25px',
+            borderRadius: '12px',
+            textAlign: 'center'
+          }}>
+            <div style={{fontSize: '14px', marginBottom: '10px'}}>سلوتس الدردشة</div>
+            <div style={{fontSize: '48px', fontWeight: '800', marginBottom: '10px'}}>
+              {userSlots}
+            </div>
+            <div style={{fontSize: '14px'}}>/ 5 سلوط</div>
+          </div>
+        </div>
+
+        <div style={{marginBottom: '25px'}}>
+          <h4 style={{marginBottom: '15px', color: 'var(--fg)'}}>الفئات</h4>
+          <div className="filter-buttons">
+            {categories.map(category => (
+              <button 
+                key={category}
+                className={`filter-btn ${storeCategory === category ? 'active' : ''}`}
+                onClick={() => setStoreCategory(category)}
+                style={{padding: '12px 20px'}}
+              >
+                {category}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))',
+          gap: '20px'
+        }}>
+          {items.map(item => {
+            const canPurchase = userPoints >= item.price;
+            const hasEmoji = item.gives === 'emoji' && userEmojis.includes(item.emoji);
+            const maxSlots = item.gives === 'slot' && userSlots >= 5;
+            const disabled = !canPurchase || hasEmoji || maxSlots;
+            
+            return (
+              <div 
+                key={item.id}
+                style={{
+                  padding: '25px',
+                  background: 'var(--bg)',
+                  borderRadius: '12px',
+                  border: `1px solid ${disabled ? 'var(--border)' : 'var(--accent)'}`,
+                  textAlign: 'center',
+                  transition: 'all 0.3s ease',
+                  position: 'relative',
+                  overflow: 'hidden',
+                  opacity: disabled ? 0.7 : 1
+                }}
+              >
+                <div style={{
+                  fontSize: '48px',
+                  marginBottom: '15px',
+                  animation: disabled ? 'none' : 'float 4s ease-in-out infinite'
+                }}>
+                  {item.icon}
+                </div>
+                
+                <div style={{fontWeight: '700', fontSize: '16px', marginBottom: '10px'}}>
+                  {item.name}
+                </div>
+                
+                <div style={{color: 'var(--muted)', fontSize: '13px', marginBottom: '15px', minHeight: '40px'}}>
+                  {item.description}
+                </div>
+                
+                <div style={{
+                  fontSize: '24px',
+                  fontWeight: '800',
+                  color: canPurchase ? 'var(--accent)' : 'var(--danger)',
+                  marginBottom: '20px'
+                }}>
+                  {item.price} نقطة
+                </div>
+                
+                <button 
+                  className={`btn ${disabled ? 'danger' : 'primary'}`}
+                  onClick={() => purchaseItem(item)}
+                  disabled={disabled}
+                  style={{width: '100%'}}
+                >
+                  {hasEmoji ? 'مملوك مسبقاً' : 
+                   maxSlots ? 'الحد الأقصى' : 
+                   canPurchase ? 'شراء الآن' : 'نقاط غير كافية'}
+                </button>
+                
+                {disabled && (
+                  <div style={{
+                    position: 'absolute',
+                    top: '10px',
+                    left: '10px',
+                    background: 'var(--danger)',
+                    color: 'white',
+                    padding: '4px 10px',
+                    borderRadius: '12px',
+                    fontSize: '10px',
+                    fontWeight: '700'
+                  }}>
+                    {hasEmoji ? 'مملوك' : 
+                     maxSlots ? 'كامل' : 
+                     `تحتاج ${item.price - userPoints} نقطة`}
+                  </div>
+                )}
+                
+                {item.gives && item.gives !== 'slot' && !hasEmoji && (
+                  <div style={{
+                    position: 'absolute',
+                    bottom: '10px',
+                    right: '10px',
+                    background: 'var(--success)',
+                    color: 'white',
+                    padding: '4px 10px',
+                    borderRadius: '12px',
+                    fontSize: '10px',
+                    fontWeight: '700'
+                  }}>
+                    {item.gives === 'friendPoints' && `+${item.amount} نقطة`}
+                    {item.gives === 'emoji' && 'إيموجي جديد'}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {items.length === 0 && (
+          <div className="empty-state">
+            <div className="empty-state-icon">🏪</div>
+            <div className="empty-state-text">لا توجد عناصر في هذه الفئة</div>
+            <div className="empty-state-subtext">
+              اختر فئة أخرى لمشاهدة العناصر المتاحة
+            </div>
+          </div>
+        )}
+
+        {storeCategory === 'دردشة' && (
+          <div style={{
+            marginTop: '30px',
+            padding: '25px',
+            background: 'linear-gradient(135deg, rgba(139, 92, 246, 0.1), rgba(59, 130, 246, 0.1))',
+            borderRadius: '12px'
+          }}>
+            <h4 style={{marginBottom: '15px'}}>مميزات الدردشة المشتراة</h4>
+            
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+              gap: '15px',
+              marginBottom: '20px'
+            }}>
+              <div style={{
+                padding: '15px',
+                background: 'var(--bg)',
+                borderRadius: '12px',
+                textAlign: 'center'
+              }}>
+                <div style={{fontSize: '24px', marginBottom: '10px'}}>💬</div>
+                <div style={{fontWeight: '600', fontSize: '14px'}}>نقاط الصديق</div>
+                <div style={{color: 'var(--muted)', fontSize: '12px'}}>{userFriendPoints} نقطة</div>
+              </div>
+              
+              <div style={{
+                padding: '15px',
+                background: 'var(--bg)',
+                borderRadius: '12px',
+                textAlign: 'center'
+              }}>
+                <div style={{fontSize: '24px', marginBottom: '10px'}}>🎮</div>
+                <div style={{fontWeight: '600', fontSize: '14px'}}>سلوتس الدردشة</div>
+                <div style={{color: 'var(--muted)', fontSize: '12px'}}>{userSlots}/5 سلوط</div>
+              </div>
+              
+              <div style={{
+                padding: '15px',
+                background: 'var(--bg)',
+                borderRadius: '12px',
+                textAlign: 'center'
+              }}>
+                <div style={{fontSize: '24px', marginBottom: '10px'}}>😀</div>
+                <div style={{fontWeight: '600', fontSize: '14px'}}>الإيموجيات</div>
+                <div style={{color: 'var(--muted)', fontSize: '12px'}}>{userEmojis.length} إيموجي</div>
+              </div>
+            </div>
+            
+            {userEmojis.length > 0 && (
+              <div>
+                <h5 style={{marginBottom: '10px'}}>إيموجياتك الخاصة:</h5>
+                <div style={{display: 'flex', gap: '10px', flexWrap: 'wrap'}}>
+                  {userEmojis.map((emoji, index) => (
+                    <div 
+                      key={index}
+                      style={{
+                        padding: '10px',
+                        background: 'var(--accent)',
+                        color: 'white',
+                        borderRadius: '8px',
+                        fontSize: '20px',
+                        width: '50px',
+                        height: '50px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center'
+                      }}
+                    >
+                      {emoji}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div style={{
+          marginTop: '30px',
+          padding: '20px',
+          background: 'rgba(245, 158, 11, 0.1)',
+          borderRadius: '12px',
+          border: '1px solid var(--warning)'
+        }}>
+          <h5 style={{marginBottom: '10px', color: 'var(--warning)'}}>كيفية الحصول على المزيد من النقاط؟</h5>
+          <div style={{color: 'var(--muted)', fontSize: '13px', lineHeight: '1.6'}}>
+            • أكمل المهام اليومية والأسبوعية<br/>
+            • احصل على تكريمات جديدة<br/>
+            • حافظ على ستريكك اليومي<br/>
+            • شارك في المسابقات والأنشطة<br/>
+            • ساعد زملائك في المجموعات<br/>
+            • أضف أصدقاء جدد (+500 نقطة صديق لكل صديق)
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ParentLinkSystem({ db, setDb, userKey, showToast }) {
+  const [studentCode, setStudentCode] = useState('');
+  const [linkedStudents, setLinkedStudents] = useState([]);
+  const [activeStudent, setActiveStudent] = useState(null);
+
+  useEffect(() => {
+    const user = db.users[userKey];
+    setLinkedStudents(user?.linkedStudents || []);
+  }, [db.users, userKey]);
+
+  const linkStudent = () => {
+    if (!studentCode.trim()) {
+      showToast('الرجاء إدخال كود الطالب');
+      return;
+    }
+
+    const updatedDb = { ...db };
+    const student = Object.values(updatedDb.users).find(u => 
+      u.code === studentCode && u.userType === 'student'
+    );
+
+    if (!student) {
+      showToast('كود الطالب غير صحيح');
+      return;
+    }
+
+    if (updatedDb.users[userKey].linkedStudents?.includes(student.name)) {
+      showToast('الطالب مرتبط مسبقاً');
+      return;
+    }
+
+    // ربط الطالب بولي الأمر
+    updatedDb.users[userKey].linkedStudents = updatedDb.users[userKey].linkedStudents || [];
+    updatedDb.users[userKey].linkedStudents.push(student.name);
+    
+    // ربط ولي الأمر بالطالب
+    student.linkedParents = student.linkedParents || [];
+    student.linkedParents.push(userKey);
+
+    // إنشاء مجموعة خاصة للتواصل
+    const chatGroup = {
+      id: `parent_student_${Date.now()}`,
+      name: `محادثة ${student.profile?.nickname || student.name}`,
+      description: `محادثة خاصة بين ولي الأمر والطالب`,
+      members: [userKey, student.name],
+      createdBy: userKey,
+      type: 'parent_student',
+      createdAt: Date.now()
+    };
+
+    updatedDb.groups = updatedDb.groups || [];
+    updatedDb.groups.push(chatGroup);
+
+    // إضافة إشعار للطالب
+    updatedDb.notifications.push({
+      id: Date.now(),
+      userId: student.name,
+      title: 'تم ربط حساب ولي الأمر 👨‍👩‍👧‍👦',
+      message: `تم ربط حساب ولي الأمر "${updatedDb.users[userKey].profile?.nickname || userKey}" بحسابك`,
+      type: 'points_update',
+      timestamp: Date.now(),
+      read: false
+    });
+
+    // إضافة إشعار لولي الأمر
+    updatedDb.notifications.push({
+      id: Date.now() + 1,
+      userId: userKey,
+      title: 'تم ربط حساب الطالب 👨‍🎓',
+      message: `تم ربط حساب الطالب "${student.profile?.nickname || student.name}" بحسابك`,
+      type: 'points_update',
+      timestamp: Date.now(),
+      read: false
+    });
+
+    setDb(updatedDb);
+    writeDB(updatedDb);
+    setStudentCode('');
+    showToast('تم الربط مع الطالب بنجاح! 🎉');
+  };
+
+  const unlinkStudent = (studentId) => {
+    if (!confirm('هل أنت متأكد من فصل ارتباط هذا الطالب؟')) return;
+    
+    const updatedDb = { ...db };
+    
+    // إزالة من قائمة الطلاب المرتبطين
+    updatedDb.users[userKey].linkedStudents = updatedDb.users[userKey].linkedStudents.filter(id => id !== studentId);
+    
+    // إزالة من قائمة أولياء الأمور للطالب
+    const student = updatedDb.users[studentId];
+    if (student) {
+      student.linkedParents = student.linkedParents?.filter(id => id !== userKey) || [];
+    }
+
+    setDb(updatedDb);
+    writeDB(updatedDb);
+    showToast('تم فصل الارتباط مع الطالب');
+  };
+
+  const getStudentStats = (studentId) => {
+    const student = db.users[studentId];
+    if (!student) return null;
+    
+    return {
+      points: student.points || 0,
+      streak: student.streak || 0,
+      tasks: student.tasks || [],
+      completedTasks: (student.tasks || []).filter(t => t.completed).length,
+      studentType: student.studentType || 'جيد',
+      lastActivity: student.lastActivityDate ? new Date(student.lastActivityDate).toLocaleDateString('ar-EG') : 'غير معروف'
+    };
+  };
+
+  return (
+    <div className="card">
+      <h2>👨‍👩‍👧‍👦 نظام ربط أولياء الأمور</h2>
+      
+      <div className="panel">
+        <div style={{
+          padding: '25px',
+          background: 'linear-gradient(135deg, rgba(59, 130, 246, 0.1), rgba(139, 92, 246, 0.1))',
+          borderRadius: '12px',
+          marginBottom: '30px'
+        }}>
+          <h4 style={{marginBottom: '10px'}}>كيف يعمل النظام؟</h4>
+          <p style={{color: 'var(--muted)', fontSize: '13px', lineHeight: '1.6'}}>
+            1. اطلب من الطالب كود الربط المكون من 4 أرقام<br/>
+            2. أدخل الكود في الحقل أدناه<br/>
+            3. اضغط على زر الربط<br/>
+            4. ستتمكن من متابعة تقدم الطالب والتحكم في إعداداته
+          </p>
+        </div>
+
+        <div style={{marginBottom: '30px'}}>
+          <h4 style={{marginBottom: '15px'}}>ربط طالب جديد</h4>
+          <div style={{display: 'flex', gap: '15px', marginBottom: '20px'}}>
+            <input
+              className="form-control"
+              value={studentCode}
+              onChange={(e) => setStudentCode(e.target.value)}
+              placeholder="أدخل كود الطالب (4 أرقام)"
+              maxLength={4}
+              style={{flex: 1, textAlign: 'center', fontSize: '20px', letterSpacing: '10px'}}
+            />
+            <button 
+              className="btn primary"
+              onClick={linkStudent}
+              style={{minWidth: '150px', padding: '15px'}}
+            >
+              🔗 ربط الطالب
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <h4 style={{marginBottom: '20px'}}>الطلاب المرتبطين ({linkedStudents.length})</h4>
+          
+          {linkedStudents.length === 0 ? (
+            <div style={{padding: '40px 20px', textAlign: 'center', color: 'var(--muted)'}}>
+              <div style={{fontSize: '48px', marginBottom: '15px'}}>👨‍🎓</div>
+              <div>لا توجد طلاب مرتبطين</div>
+              <div style={{fontSize: '12px', marginTop: '8px'}}>قم بربط طالب لبدء المتابعة</div>
+            </div>
+          ) : (
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
+              gap: '20px'
+            }}>
+              {linkedStudents.map(studentId => {
+                const student = db.users[studentId];
+                if (!student) return null;
+                
+                const stats = getStudentStats(studentId);
+                const isActive = activeStudent === studentId;
+                
+                return (
+                  <div 
+                    key={studentId}
+                    style={{
+                      padding: '25px',
+                      background: 'var(--bg)',
+                      borderRadius: '12px',
+                      border: `2px solid ${isActive ? 'var(--accent)' : 'var(--border)'}`,
+                      transition: 'all 0.3s ease'
+                    }}
+                  >
+                    <div style={{display: 'flex', alignItems: 'center', gap: '15px', marginBottom: '20px'}}>
+                      <img 
+                        src={student.profile?.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(student.name)}&size=64`}
+                        alt="Profile"
+                        style={{
+                          width: '70px',
+                          height: '70px',
+                          borderRadius: '50%',
+                          objectFit: 'cover',
+                          border: '3px solid var(--accent)'
+                        }}
+                      />
+                      <div style={{flex: 1}}>
+                        <div style={{fontWeight: '700', fontSize: '18px'}}>
+                          {student.profile?.nickname || student.name}
+                        </div>
+                        <div style={{color: 'var(--muted)', fontSize: '13px'}}>
+                          @{student.name} • كود الطالب: {student.code}
+                        </div>
+                        <div className={`student-type-badge type-${(stats?.studentType || 'good').replace(' ', '-')}`} 
+                          style={{display: 'inline-block', marginTop: '5px', fontSize: '11px'}}>
+                          {stats?.studentType || 'جيد'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(2, 1fr)',
+                      gap: '15px',
+                      marginBottom: '20px'
+                    }}>
+                      <div style={{textAlign: 'center'}}>
+                        <div style={{fontSize: '24px', fontWeight: '700', color: 'var(--accent)'}}>
+                          {stats?.points || 0}
+                        </div>
+                        <div style={{color: 'var(--muted)', fontSize: '11px'}}>النقاط</div>
+                      </div>
+                      <div style={{textAlign: 'center'}}>
+                        <div style={{fontSize: '24px', fontWeight: '700', color: 'var(--warning)'}}>
+                          {stats?.streak || 0}
+                        </div>
+                        <div style={{color: 'var(--muted)', fontSize: '11px'}}>يوم ستريك</div>
+                      </div>
+                      <div style={{textAlign: 'center'}}>
+                        <div style={{fontSize: '24px', fontWeight: '700', color: 'var(--success)'}}>
+                          {stats?.completedTasks || 0}
+                        </div>
+                        <div style={{color: 'var(--muted)', fontSize: '11px'}}>مهام مكتملة</div>
+                      </div>
+                      <div style={{textAlign: 'center'}}>
+                        <div style={{fontSize: '24px', fontWeight: '700', color: 'var(--muted)'}}>
+                          {(student.tasks || []).length}
+                        </div>
+                        <div style={{color: 'var(--muted)', fontSize: '11px'}}>مجموع المهام</div>
+                      </div>
+                    </div>
+
+                    <div style={{display: 'flex', gap: '10px', marginBottom: '15px'}}>
+                      <button 
+                        className="btn info"
+                        onClick={() => setActiveStudent(isActive ? null : studentId)}
+                        style={{flex: 1, padding: '10px', fontSize: '12px'}}
+                      >
+                        {isActive ? 'إخفاء التفاصيل' : 'عرض التفاصيل'}
+                      </button>
+                      <button 
+                        className="btn danger"
+                        onClick={() => unlinkStudent(studentId)}
+                        style={{flex: 1, padding: '10px', fontSize: '12px'}}
+                      >
+                        🗑️ فصل الارتباط
+                      </button>
+                    </div>
+
+                    {isActive && (
+                      <div style={{
+                        padding: '15px',
+                        background: 'rgba(0,0,0,0.05)',
+                        borderRadius: '10px',
+                        marginTop: '15px'
+                      }}>
+                        <h5 style={{marginBottom: '10px', fontSize: '14px'}}>المهام الأخيرة</h5>
+                        {(student.tasks || []).slice(-3).reverse().map(task => (
+                          <div 
+                            key={task.id}
+                            style={{
+                              padding: '10px',
+                              marginBottom: '8px',
+                              background: task.completed ? 'rgba(16, 185, 129, 0.1)' : 'var(--bg)',
+                              borderRadius: '8px',
+                              fontSize: '12px'
+                            }}
+                          >
+                            <div style={{display: 'flex', justifyContent: 'space-between'}}>
+                              <div style={{fontWeight: '600'}}>{task.name}</div>
+                              <div style={{color: task.completed ? 'var(--success)' : 'var(--warning)'}}>
+                                {task.completed ? 'مكتملة' : 'قيد التنفيذ'}
+                              </div>
+                            </div>
+                            <div style={{color: 'var(--muted)', fontSize: '11px'}}>
+                              {task.points} نقطة • {new Date(task.createdAt).toLocaleDateString('ar-EG')}
+                            </div>
+                          </div>
+                        ))}
+                        
+                        <div style={{marginTop: '15px', fontSize: '11px', color: 'var(--muted)'}}>
+                          <strong>آخر نشاط:</strong> {stats?.lastActivity}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ... (بقية المكونات الموجودة سابقاً مثل SettingsModal، AboutPage، إلخ)
+
+export default function App() {
+  const [db, setDb] = useState(() => readDB());
+  const [lang, setLang] = useState(localStorage.getItem("ap_lang") || "ar");
+  const [theme, setTheme] = useState(localStorage.getItem("ap_theme") || "light");
+  const [userKey, setUserKey] = useState(localStorage.getItem("ap_user") || null);
+  const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [role, setRole] = useState("student");
+  const [view, setView] = useState("welcome");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [toast, setToast] = useState("");
+  const [showSidebar, setShowSidebar] = useState(false);
+  const [storeCategory, setStoreCategory] = useState('مكالمات');
+  const [customColors, setCustomColors] = useState(() => {
+    const saved = localStorage.getItem('ap_colors');
+    return saved ? JSON.parse(saved) : {
+      primary: '#3B82F6',
+      secondary: '#8B5CF6', 
+      success: '#10B981',
+      danger: '#EF4444',
+      warning: '#F59E0B'
+    };
+  });
+  const [userType, setUserType] = useState(null);
+  const [authMode, setAuthMode] = useState('welcome');
+  const [studentCode, setStudentCode] = useState("");
+  const [notifications, setNotifications] = useState([]);
+  const [notificationSettings, setNotificationSettings] = useState({
+    taskReminders: true,
+    motivationalMessages: true,
+    pointsUpdates: true,
+    rewardAlerts: true,
+    streakReminders: true
+  });
+  const [userProfile, setUserProfile] = useState({
+    avatar: '',
+    username: '',
+    nickname: '',
+    bio: '',
+    status: 'online',
+    studentType: 'جيد'
+  });
+  const [activeGroup, setActiveGroup] = useState(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [filters, setFilters] = useState({
+    status: 'all',
+    points: 'all',
+    date: 'all'
+  });
+  const [isSigningInWithGoogle, setIsSigningInWithGoogle] = useState(false);
+  const [announcementIndex, setAnnouncementIndex] = useState(0);
+  const announcementRef = useRef(null);
+  const [uploadedImage, setUploadedImage] = useState(null);
+  const [authStep, setAuthStep] = useState('welcome');
+  
+  // حالات جديدة للميزات المضافة
+  const [versionClickCount, setVersionClickCount] = useState(0);
+  const [developerMode, setDeveloperMode] = useState(false);
+  const [developerCode, setDeveloperCode] = useState('');
+
+  const t = (k) => (STR[lang] && STR[lang][k]) ? STR[lang][k] : k;
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setAnnouncementIndex((prev) => 
+        prev >= (db.appSettings?.announcements?.length || 1) - 1 ? 0 : prev + 1
+      );
+    }, 5000);
+    
+    return () => clearInterval(interval);
+  }, [db.appSettings?.announcements]);
+
+  useEffect(() => {
+    if (userKey && userType === 'student') {
+      updateStudentType(userKey);
+    }
+  }, [userKey, userType, db.users[userKey]?.points, db.users[userKey]?.streak]);
+
+  useEffect(() => {
+    if (userKey && userType === 'student') {
+      updateDailyStreak(userKey);
+    }
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
+
+  useEffect(() => { 
+    localStorage.setItem("ap_theme", theme); 
+    document.documentElement.setAttribute("data-theme", theme); 
+  }, [theme]);
+
+  useEffect(() => { localStorage.setItem("ap_lang", lang); }, [lang]);
+  useEffect(() => { localStorage.setItem("ap_user", userKey || ""); }, [userKey]);
+  useEffect(() => { 
+    localStorage.setItem('ap_colors', JSON.stringify(customColors)); 
+  }, [customColors]);
+
+  useEffect(() => { 
+    writeDB(db); 
+  }, [db]);
+
+  function showToast(msg, ms = 2000) { 
+    setToast(msg); 
+    setTimeout(() => setToast(""), ms); 
+  }
+
+  function updateStudentType(userId) {
+    const user = db.users[userId];
+    if (!user || user.userType !== 'student') return;
+
+    const points = user.points || 0;
+    const tasksCompleted = (user.tasks || []).filter(t => t.completed).length;
+    const streak = user.streak || 0;
+    const lastActivity = user.lastActivityDate || Date.now();
+    const daysSinceLastActivity = (Date.now() - lastActivity) / (1000 * 60 * 60 * 24);
+
+    let studentType = 'جيد';
+
+    if (daysSinceLastActivity > 7) {
+      studentType = 'غائب';
+    } else if (streak >= 14 && points >= 200 && tasksCompleted >= 15) {
+      studentType = 'مجتهد';
+    } else if (streak >= 7 && points >= 100 && tasksCompleted >= 10) {
+      studentType = 'منظم';
+    } else if (streak < 3 && points < 50 && tasksCompleted < 5) {
+      studentType = 'كسول';
+    } else if (streak >= 3 && points >= 50 && tasksCompleted >= 5) {
+      studentType = 'جيد';
+    }
+
+    if (user.studentType !== studentType) {
+      const updatedDb = { ...db };
+      updatedDb.users[userId].studentType = studentType;
+      updatedDb.users[userId].profile = updatedDb.users[userId].profile || {};
+      updatedDb.users[userId].profile.studentType = studentType;
+      
+      if (user.studentType && user.studentType !== studentType) {
+        updatedDb.notifications.push({
+          id: Date.now(),
+          userId: userId,
+          title: 'تغيير في تصنيفك!',
+          message: `تم تغيير تصنيفك من ${user.studentType} إلى ${studentType}`,
+          type: 'points_update',
+          timestamp: Date.now(),
+          read: false
+        });
+      }
+      
+      setDb(updatedDb);
+    }
+  }
+
+  function updateDailyStreak(userId) {
+    const user = db.users[userId];
+    if (!user) return;
+
+    const today = new Date().toDateString();
+    const lastLogin = user.lastLoginDate;
+
+    const updatedDb = { ...db };
+    
+    if (!lastLogin || lastLogin !== today) {
+      if (lastLogin) {
+        const lastLoginDate = new Date(lastLogin);
+        const yesterday = new Date();
+        yesterday.setDate(yesterday.getDate() - 1);
+        
+        if (lastLoginDate.toDateString() === yesterday.toDateString()) {
+          updatedDb.users[userId].streak = (user.streak || 0) + 1;
+          showToast(`🔥 ستريك ${updatedDb.users[userId].streak} يوم!`);
+        } else if (lastLoginDate.toDateString() !== today) {
+          if (user.streak > 3) {
+            showToast(`💔 تم قطع ستريك ${user.streak} أيام`);
+          }
+          updatedDb.users[userId].streak = 1;
+        }
+      } else {
+        updatedDb.users[userId].streak = 1;
+      }
+      
+      updatedDb.users[userId].lastLoginDate = today;
+      updatedDb.users[userId].lastActivityDate = Date.now();
+      setDb(updatedDb);
+    }
+  }
+
+  async function handleGoogleSignIn() {
+    setIsSigningInWithGoogle(true);
+    try {
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      
+      const googleUser = {
+        id: 'google_' + Date.now(),
+        name: 'مستخدم Google',
+        email: 'user' + Date.now() + '@gmail.com',
+        picture: `https://ui-avatars.com/api/?name=Google+User&background=${customColors.primary.slice(1)}&color=fff`
+      };
+      
+      const existingUser = Object.values(db.users).find(u => u.email === googleUser.email);
+      
+      if (existingUser) {
+        setUserKey(existingUser.name);
+        setUserType(existingUser.userType);
+        setAuthMode('welcome');
+        showToast(`مرحباً بعودتك، ${existingUser.profile?.nickname || existingUser.name}`);
+      } else {
+        const newUser = {
+          name: 'google_' + googleUser.id,
+          email: googleUser.email,
+          pwd: '',
+          role: 'student',
+          userType: 'student',
+          code: genStudentCode(),
+          points: 0,
+          tasks: [],
+          friends: [],
+          achievements: [],
+          streak: 1,
+          lastLoginDate: new Date().toDateString(),
+          lastActivityDate: Date.now(),
+          studentType: 'جيد',
+          linkedParents: [],
+          googleAccount: true,
+          profile: {
+            avatar: googleUser.picture,
+            username: googleUser.name,
+            nickname: googleUser.name,
+            bio: 'طالب يستخدم حساب Google',
+            status: 'online',
+            studentType: 'جيد'
+          },
+          friendPoints: 500,
+          chatSlots: 5,
+          purchasedEmojis: []
+        };
+        
+        const updatedDb = { ...db };
+        updatedDb.users[newUser.name] = newUser;
+        
+        // تهيئة نظام الصداقة
+        updatedDb.friendships = updatedDb.friendships || {};
+        updatedDb.friendships[newUser.name] = {
+          friends: [],
+          sentRequests: [],
+          receivedRequests: []
+        };
+        
+        setDb(updatedDb);
+        writeDB(updatedDb);
+        
+        setUserKey(newUser.name);
+        setUserType(newUser.userType);
+        setAuthMode('welcome');
+        showToast('تم إنشاء حسابك بنجاح باستخدام Google!');
+      }
+    } catch (error) {
+      showToast('حدث خطأ في تسجيل الدخول بـ Google');
+      console.error(error);
+    } finally {
+      setIsSigningInWithGoogle(false);
+    }
+  }
+
+  function handleImageUpload(event) {
+    const file = event.target.files[0];
+    if (file) {
+      if (file.size > 2 * 1024 * 1024) {
+        showToast('حجم الصورة كبير جداً (الحد الأقصى 2MB)');
+        return;
+      }
+      
+      if (!file.type.match('image.*')) {
+        showToast('الرجاء اختيار صورة فقط');
+        return;
+      }
+      
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        setUploadedImage(e.target.result);
+      };
+      reader.readAsDataURL(file);
+    }
+  }
+
+  function handleSignup() {
+    if (!username.trim() || !email.trim() || !password.trim()) {
+      showToast('الرجاء ملء جميع الحقول المطلوبة');
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      showToast('كلمات المرور غير متطابقة');
+      return;
+    }
+
+    if (password.length < 6) {
+      showToast('كلمة المرور يجب أن تكون 6 أحرف على الأقل');
+      return;
+    }
+
+    if (!email.includes('@') || !email.includes('.')) {
+      showToast('البريد الإلكتروني غير صالح');
+      return;
+    }
+
+    const key = username.trim().toLowerCase();
+    if (db.users[key]) {
+      showToast('اسم المستخدم موجود مسبقاً');
+      return;
+    }
+
+    const emailExists = Object.values(db.users).some(u => u.email === email.trim());
+    if (emailExists) {
+      showToast('البريد الإلكتروني موجود مسبقاً');
+      return;
+    }
+
+    const newUser = {
+      name: key,
+      email: email.trim(),
+      pwd: password,
+      role: userType,
+      userType: userType,
+      code: userType === 'student' ? genStudentCode() : genParentCode(),
+      points: 0,
+      tasks: [],
+      achievements: [],
+      streak: 1,
+      lastLoginDate: new Date().toDateString(),
+      lastActivityDate: Date.now(),
+      studentType: userType === 'student' ? 'جيد' : undefined,
+      linkedStudents: userType === 'parent' ? [] : undefined,
+      linkedParents: userType === 'student' ? [] : undefined,
+      profile: {
+        avatar: '',
+        username: key,
+        nickname: username.trim(),
+        bio: userType === 'student' ? 'طالب جديد في ArcadiaPoints 🎯' : 'ولي أمر جديد 👨‍👩‍👧‍👦',
+        status: 'online',
+        studentType: userType === 'student' ? 'جيد' : undefined
+      },
+      // إضافة الميزات الجديدة
+      friendPoints: userType === 'student' ? 500 : 0,
+      chatSlots: userType === 'student' ? 5 : 0,
+      purchasedEmojis: [],
+      badges: []
+    };
+
+    const updatedDb = { ...db };
+    updatedDb.users[key] = newUser;
+    
+    // تهيئة نظام الصداقة للطلاب
+    if (userType === 'student') {
+      updatedDb.friendships = updatedDb.friendships || {};
+      updatedDb.friendships[key] = {
+        friends: [],
+        sentRequests: [],
+        receivedRequests: []
+      };
+    }
+    
+    setDb(updatedDb);
+    writeDB(updatedDb);
+
+    setUserKey(key);
+    setUserType(userType);
+    setAuthMode('welcome');
+    
+    setUsername("");
+    setEmail("");
+    setPassword("");
+    setConfirmPassword("");
+    
+    showToast(`مرحباً بك ${username.trim()}! تم إنشاء حسابك بنجاح`);
+  }
+
+  function handleLogin() {
+    if (!username.trim() || !password.trim()) {
+      showToast('الرجاء إدخال اسم المستخدم وكلمة المرور');
+      return;
+    }
+
+    const key = username.trim().toLowerCase();
+    const user = db.users[key];
+    
+    if (!user) {
+      const userByEmail = Object.values(db.users).find(u => u.email === key);
+      if (userByEmail) {
+        if (userByEmail.pwd === password) {
+          handleSuccessfulLogin(userByEmail);
+          return;
+        }
+      }
+      showToast('اسم المستخدم أو البريد الإلكتروني غير صحيح');
+      return;
+    }
+
+    if (user.pwd !== password) {
+      showToast('كلمة المرور غير صحيحة');
+      return;
+    }
+
+    handleSuccessfulLogin(user);
+  }
+
+  function handleSuccessfulLogin(user) {
+    setUserKey(user.name);
+    setUserType(user.userType);
+    setAuthMode('welcome');
+    
+    const updatedDb = { ...db };
+    updatedDb.users[user.name].lastLoginDate = new Date().toDateString();
+    updatedDb.users[user.name].lastActivityDate = Date.now();
+    
+    updateDailyStreak(user.name);
+    
+    setDb(updatedDb);
+    writeDB(updatedDb);
+    
+    showToast(`مرحباً بعودتك، ${user.profile?.nickname || user.name}`);
+    
+    setUsername("");
+    setPassword("");
+    setEmail("");
+  }
+
+  function doLogout() { 
+    setUserKey(null); 
+    setUserType(null);
+    setAuthMode('welcome');
+    setView('welcome');
+    showToast('تم تسجيل الخروج بنجاح'); 
+  }
+
+  function addTask(name, pts, pub) {
+    if (!userKey) return showToast('الرجاء تسجيل الدخول');
+    if (!name || !pts) return showToast('الرجاء ملء جميع الحقول');
+
+    const user = db.users[userKey];
+    const maxPoints = getMaxPoints(user);
+    
+    if (pts > maxPoints) return showToast(`الحد الأقصى للنقاط هو ${maxPoints}`);
+
+    const copy = { ...db };
+    copy.users[userKey].tasks = copy.users[userKey].tasks || [];
+    const taskId = Date.now();
+    
+    copy.users[userKey].tasks.push({ 
+      id: taskId, 
+      name, 
+      points: parseInt(pts), 
+      public: !!pub, 
+      completed: false,
+      createdAt: Date.now(),
+      deadline: Date.now() + (7 * 24 * 60 * 60 * 1000)
+    });
+
+    copy.users[userKey].lastActivityDate = Date.now();
+
+    copy.notifications.push({
+      id: Date.now(),
+      userId: userKey,
+      title: 'تمت إضافة مهمة جديدة',
+      message: `تمت إضافة المهمة "${name}" بنجاح`,
+      type: 'task_reminder',
+      timestamp: Date.now(),
+      read: false
+    });
+
+    setDb(copy); 
+    writeDB(copy); 
+    showToast('تمت إضافة المهمة بنجاح');
+  }
+
+  function getMaxPoints(user) {
+    const userStreak = user?.streak || 0;
+    if (userStreak >= 30) return 30;
+    if (userStreak >= 20) return 25;
+    if (userStreak >= 15) return 20;
+    if (userStreak >= 10) return 18;
+    if (userStreak >= 5) return 15;
+    return 15;
+  }
+
+  function completeTask(id) {
+    const copy = { ...db };
+    const u = copy.users[userKey];
+    const idx = u.tasks.findIndex(x => x.id === id);
+    if (idx === -1) return;
+    
+    const tsk = u.tasks.splice(idx, 1)[0];
+    
+    // تطبيق مضاعفات النقاط إذا كانت الشارة نشطة
+    const multiplier = u.pointsMultiplier || 1;
+    const pointsEarned = Math.floor((tsk.points || 0) * multiplier);
+    
+    u.points = (u.points || 0) + pointsEarned;
+    tsk.completed = true;
+    tsk.completedAt = Date.now();
+
+    u.lastActivityDate = Date.now();
+
+    checkAchievements(u);
+
+    copy.notifications.push({
+      id: Date.now(),
+      userId: userKey,
+      title: multiplier > 1 ? 'مبروك! نقاط مضاعفة 🎉' : 'مبروك! تم إكمال المهمة',
+      message: `لقد ربحت ${pointsEarned} نقطة ${multiplier > 1 ? `(مضاعفة ×${multiplier})` : ''} لإكمال المهمة "${tsk.name}"`,
+      type: 'points_update',
+      timestamp: Date.now(),
+      read: false
+    });
+
+    setDb(copy); 
+    writeDB(copy); 
+    showToast(`حصلت على ${pointsEarned} نقطة! 🎉`);
+  }
+
+  function checkAchievements(user) {
+    const copy = { ...db };
+    const userTasks = user.tasks || [];
+    const completedTasks = userTasks.filter(t => t.completed);
+
+    if (completedTasks.length >= 5 && !user.achievements?.includes('beginner')) {
+      user.achievements = user.achievements || [];
+      user.achievements.push('beginner');
+      user.points += 10;
+      
+      copy.notifications.push({
+        id: Date.now(),
+        userId: user.name,
+        title: 'تهانينا! 🏅',
+        message: 'لقد حصلت على تكريم "المبتدئ" لإكمال 5 مهام',
+        type: 'reward',
+        timestamp: Date.now(),
+        read: false
+      });
+    }
+
+    if (user.points >= 100 && !user.achievements?.includes('star')) {
+      user.achievements = user.achievements || [];
+      user.achievements.push('star');
+      user.points += 25;
+      
+      copy.notifications.push({
+        id: Date.now(),
+        userId: user.name,
+        title: 'مذهل! ⭐',
+        message: 'لقد حصلت على تكريم "النجم الصاعد" للوصول إلى 100 نقطة',
+        type: 'reward',
+        timestamp: Date.now(),
+        read: false
+      });
+    }
+
+    if (user.streak >= 7 && !user.achievements?.includes('organizer')) {
+      user.achievements = user.achievements || [];
+      user.achievements.push('organizer');
+      user.points += 30;
+      
+      copy.notifications.push({
+        id: Date.now(),
+        userId: user.name,
+        title: 'رائع! 🗓️',
+        message: 'لقد حصلت على تكريم "المنظم" للمحافظة على ستريك 7 أيام',
+        type: 'reward',
+        timestamp: Date.now(),
+        read: false
+      });
+    }
+
+    if (completedTasks.length >= 20 && !user.achievements?.includes('hard_worker')) {
+      user.achievements = user.achievements || [];
+      user.achievements.push('hard_worker');
+      user.points += 40;
+      
+      copy.notifications.push({
+        id: Date.now(),
+        userId: user.name,
+        title: 'ممتاز! 💪',
+        message: 'لقد حصلت على تكريم "المجتهد" لإكمال 20 مهمة',
+        type: 'reward',
+        timestamp: Date.now(),
+        read: false
+      });
+    }
+
+    setDb(copy);
+    writeDB(copy);
+  }
+
+  const rankedStudents = Object.values(db.users || {})
+    .filter(u => u.userType === "student")
+    .sort((a, b) => (b.points || 0) - (a.points || 0));
+
+  const getSidebarMenu = () => {
+    if (!userKey) return [];
+    
+    const user = db.users[userKey];
+    if (user.userType === 'student') {
+      const menu = [
+        { id: 'dashboard', label: 'لوحة التحكم', icon: '📊', animation: 'fadeInUp' },
+        { id: 'tasks', label: 'المهام', icon: '📝', animation: 'slideInRight' },
+        { id: 'store', label: 'المتجر', icon: '🏪', animation: 'bounceIn' },
+        { id: 'friends', label: 'الأصدقاء', icon: '👥', animation: 'zoomIn' },
+        { id: 'groups', label: 'المجموعات', icon: '👥', animation: 'zoomIn' },
+        { id: 'chat', label: 'الدردشة', icon: '💬', animation: 'fadeIn' },
+        { id: 'achievements', label: 'التكريمات', icon: '🏆', animation: 'pulse' },
+        { id: 'leaderboard', label: 'المتصدرين', icon: '🏅', animation: 'tada' },
+        { id: 'ai-scanner', label: 'فحص الصور AI', icon: '📸', animation: 'flipInX' },
+        { id: 'ai-exercises', label: 'تمارين AI', icon: '🧠', animation: 'lightSpeedIn' },
+        { id: 'badges', label: 'الشارات', icon: '🏅', animation: 'bounce' },
+        { id: 'user-wishes', label: 'ما أريده', icon: '💡', animation: 'fadeIn' },
+        { id: 'help', label: 'المساعدة', icon: '❓', animation: 'flipInX' },
+        { id: 'about', label: 'عن التطبيق', icon: 'ℹ️', animation: 'lightSpeedIn' }
+      ];
+
+      // إضافة قائمة المطورين إذا كان مطوراً
+      if (db.developers?.some(d => d.userId === userKey)) {
+        menu.push({ id: 'developer', label: 'لوحة المطور', icon: '👨‍💻', animation: 'tada' });
+      }
+
+      return menu;
+    } else {
+      const hasLinkedStudents = user.linkedStudents && user.linkedStudents.length > 0;
+      const baseMenu = [
+        { id: 'dashboard', label: 'لوحة التحكم', icon: '📊', animation: 'fadeInUp' },
+        { id: 'parent-link', label: 'ربط حساب الطالب', icon: '🔗', animation: 'slideInRight' },
+        { id: 'messages', label: 'الرسائل', icon: '💬', animation: 'fadeIn' },
+        { id: 'leaderboard', label: 'المتصدرين', icon: '🏅', animation: 'tada' },
+        { id: 'notifications', label: 'الإشعارات', icon: '🔔', animation: 'shake' },
+        { id: 'user-wishes', label: 'ما أريده', icon: '💡', animation: 'fadeIn' },
+        { id: 'help', label: 'المساعدة', icon: '❓', animation: 'flipInX' },
+        { id: 'about', label: 'عن التطبيق', icon: 'ℹ️', animation: 'lightSpeedIn' }
+      ];
+
+      if (hasLinkedStudents) {
+        baseMenu.splice(2, 0, 
+          { id: 'student-progress', label: 'تقدم الطلاب', icon: '📈', animation: 'slideInLeft' }
+        );
+      }
+
+      return baseMenu;
+    }
+  };
+
+  // دالة لتفعيل وضع المطور
+  const activateDeveloperMode = (code) => {
+    const updatedDb = { ...db };
+    const user = updatedDb.users[userKey];
+    
+    if (!user) return;
+    
+    updatedDb.developers = updatedDb.developers || [];
+    
+    if (code === '7878') {
+      // مطور غير مؤهل
+      if (!updatedDb.developers.some(d => d.userId === userKey)) {
+        updatedDb.developers.push({
+          userId: userKey,
+          level: 'basic',
+          activatedAt: Date.now(),
+          permissions: ['view_users', 'view_wishes']
+        });
+        
+        user.isDeveloper = true;
+        user.developerLevel = 'basic';
+        
+        setDb(updatedDb);
+        writeDB(updatedDb);
+        setDeveloperMode(true);
+        showToast('تم تفعيل وضع المطور غير المؤهل!');
+      }
+    } else if (code === '9999') {
+      // مطور كامل
+      const devIndex = updatedDb.developers.findIndex(d => d.userId === userKey);
+      if (devIndex !== -1) {
+        updatedDb.developers[devIndex].level = 'full';
+        updatedDb.developers[devIndex].permissions = [
+          'view_users', 'ban_users', 'view_wishes', 
+          'review_wishes', 'add_features', 'view_stats'
+        ];
+      } else {
+        updatedDb.developers.push({
+          userId: userKey,
+          level: 'full',
+          activatedAt: Date.now(),
+          permissions: [
+            'view_users', 'ban_users', 'view_wishes', 
+            'review_wishes', 'add_features', 'view_stats'
+          ]
+        });
+      }
+      
+      user.isDeveloper = true;
+      user.developerLevel = 'full';
+      
+      setDb(updatedDb);
+      writeDB(updatedDb);
+      setDeveloperMode(true);
+      showToast('تم تفعيل وضع المطور الكامل! 👨‍💻');
+    }
+  };
+
+  // تحديث SettingsModal ليشمل نظام المطورين
+  const SettingsModal = ({ 
+    settingsOpen, 
+    setSettingsOpen, 
+    theme, 
+    setTheme, 
+    lang, 
+    setLang, 
+    customColors, 
+    setCustomColors,
+    notificationSettings,
+    setNotificationSettings,
+    doLogout,
+    showToast,
+    db,
+    setDb,
+    userKey
+  }) => {
+    const [activeTab, setActiveTab] = useState('appearance');
+    const [colorPicker, setColorPicker] = useState(customColors.primary);
+    const [selectedColorKey, setSelectedColorKey] = useState('primary');
+    const [developerCodeInput, setDeveloperCodeInput] = useState('');
+
+    // ... (بقية كود SettingsModal كما هو)
+
+    return (
+      <div className="settings-modal">
+        <div className="settings-content">
+          {/* ... (رأس الإعدادات) */}
+
+          {activeTab === 'account' && (
+            <div>
+              <h4 style={{marginBottom: '20px', color: 'var(--fg)'}}>إدارة الحساب</h4>
+              
+              {!db.users[userKey]?.isDeveloper && versionClickCount >= 9 && (
+                <div style={{
+                  padding: '20px',
+                  background: 'rgba(245, 158, 11, 0.1)',
+                  borderRadius: '12px',
+                  border: '1px solid var(--warning)',
+                  marginBottom: '20px'
+                }}>
+                  <h5 style={{marginBottom: '10px', color: 'var(--warning)'}}>تفعيل وضع المطور</h5>
+                  <p style={{color: 'var(--muted)', fontSize: '13px', marginBottom: '15px'}}>
+                    لقد ضغطت {versionClickCount} مرات على الإصدار. اضغط مرة أخرى لتصبح مطوراً غير مؤهل، 
+                    أو أدخل كود المطور الكامل.
+                  </p>
+                  <div style={{display: 'flex', gap: '10px'}}>
+                    <input
+                      className="form-control"
+                      value={developerCodeInput}
+                      onChange={(e) => setDeveloperCodeInput(e.target.value)}
+                      placeholder="أدخل كود المطور"
+                      style={{flex: 1}}
+                    />
+                    <button 
+                      className="btn warning"
+                      onClick={() => {
+                        if (developerCodeInput) {
+                          activateDeveloperMode(developerCodeInput);
+                          setDeveloperCodeInput('');
+                        }
+                      }}
+                    >
+                      تفعيل
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {db.users[userKey]?.isDeveloper && (
+                <div style={{
+                  padding: '20px',
+                  background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.1), rgba(251, 191, 36, 0.1))',
+                  borderRadius: '12px',
+                  border: '1px solid var(--warning)',
+                  marginBottom: '20px'
+                }}>
+                  <h5 style={{marginBottom: '10px', color: 'var(--warning)'}}>👨‍💻 وضع المطور</h5>
+                  <div style={{color: 'var(--muted)', fontSize: '13px', marginBottom: '15px'}}>
+                    المستوى: {db.users[userKey]?.developerLevel === 'full' ? 'مطور كامل' : 'مطور غير مؤهل'}
+                  </div>
+                  <button 
+                    className="btn primary"
+                    onClick={() => setView('developer')}
+                    style={{width: '100%'}}
+                  >
+                    الانتقال إلى لوحة المطور
+                  </button>
+                </div>
+              )}
+
+              {/* ... (بقية إعدادات الحساب) */}
+            </div>
+          )}
+
+          {/* ... (أقسام الإعدادات الأخرى) */}
+
+          <div 
+            onClick={() => {
+              const newCount = versionClickCount + 1;
+              setVersionClickCount(newCount);
+              
+              if (newCount === 10) {
+                showToast('تهانينا! أنت الآن مطور غير مؤهل. أدخل كود 7878 في قسم الحساب لتفعيل الصلاحيات.');
+              } else if (newCount > 10 && newCount % 5 === 0) {
+                showToast(`اضغطت ${newCount} مرة على الإصدار!`);
+              }
+            }}
+            style={{ 
+              marginTop: '30px',
+              paddingTop: '20px',
+              borderTop: '1px solid var(--border)',
+              textAlign: 'center',
+              color: 'var(--muted)',
+              fontSize: '12px',
+              cursor: 'pointer'
+            }}
+          >
+            ArcadiaPoints v{db.appSettings?.version || '1.2'} • © 2024 جميع الحقوق محفوظة
+            {versionClickCount > 0 && (
+              <div style={{fontSize: '10px', marginTop: '5px', color: 'var(--accent)'}}>
+                {versionClickCount} ضغطة
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // ... (بقية مكون App كما هو)
+
+  return (
+    <div className="app-root" dir="rtl" lang={lang}>
+      {/* ... (بقية الJSX كما هو مع إضافة عرض المكونات الجديدة) */}
+      
+      {view === 'friends' && userType === 'student' && (
+        <FriendsManager 
+          db={db}
+          setDb={setDb}
+          userKey={userKey}
+          showToast={showToast}
+        />
+      )}
+
+      {view === 'chat' && userType === 'student' && (
+        <EnhancedChat 
+          db={db}
+          setDb={setDb}
+          userKey={userKey}
+          showToast={showToast}
+        />
+      )}
+
+      {view === 'ai-scanner' && userType === 'student' && (
+        <AIImageScanner 
+          db={db}
+          setDb={setDb}
+          userKey={userKey}
+          showToast={showToast}
+        />
+      )}
+
+      {view === 'ai-exercises' && userType === 'student' && (
+        <AIExercises 
+          db={db}
+          setDb={setDb}
+          userKey={userKey}
+          showToast={showToast}
+        />
+      )}
+
+      {view === 'badges' && userType === 'student' && (
+        <BadgeSystem 
+          db={db}
+          setDb={setDb}
+          userKey={userKey}
+          showToast={showToast}
+        />
+      )}
+
+      {view === 'developer' && db.users[userKey]?.isDeveloper && (
+        <DeveloperPanel 
+          db={db}
+          setDb={setDb}
+          userKey={userKey}
+          showToast={showToast}
+        />
+      )}
+
+      {view === 'user-wishes' && (
+        <UserWishes 
+          db={db}
+          setDb={setDb}
+          userKey={userKey}
+          showToast={showToast}
+        />
+      )}
+
+      {view === 'store' && userType === 'student' && (
+        <EnhancedStoreManager 
+          storeCategory={storeCategory}
+          setStoreCategory={setStoreCategory}
+          userKey={userKey}
+          db={db}
+          setDb={setDb}
+          showToast={showToast}
+        />
+      )}
+
+      {view === 'parent-link' && userType === 'parent' && (
+        <ParentLinkSystem 
+          db={db}
+          setDb={setDb}
+          userKey={userKey}
+          showToast={showToast}
+        />
+      )}
+
+      {/* ... (بقية المكونات) */}
+    </div>
+  );
+}
+
+// CSS Styles (يجب إضافتها في الملف)
+// ... (كل أنماط CSS السابقة تظل كما هي مع إضافة الأنماط الجديدة)
